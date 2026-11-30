@@ -4,6 +4,33 @@ Teste técnico do processo seletivo para **Suporte Técnico e Desenvolvimento**.
 
 Você vai construir um **simulador de gateway de pagamentos**, pequeno e rodando na sua máquina. Tudo é fictício. O objetivo é mostrar que você **entende o caminho do dinheiro**: da cobrança ao saque, e o que acontece quando algo dá errado.
 
+## Sobre a AmploPay
+
+A **AmploPay** é uma plataforma de **gateway de pagamentos e checkout** para negócios digitais que vendem em alto volume. Cuidamos do caminho do dinheiro: da hora em que o comprador paga até o produtor poder sacar o que vendeu.
+
+Para os produtores de conteúdo (quem vende cursos, mentorias e outros produtos digitais), isso significa acompanhar vendas, consultar saldo e pedir saque, pelo painel ou pelo aplicativo. Por trás disso existe muita tecnologia, e também gente que ajuda o produtor quando algo não sai como esperado. É nesse trabalho que entra a vaga de **Suporte Técnico e Desenvolvimento**.
+
+### Como é trabalhar aqui
+
+Nosso clima é **leve e despojado**: café, suco e refrigerante à vontade, pacoquinha na copa e marmita no almoço. Mas o foco é **resultado**.
+
+O que valorizamos no dia a dia:
+- **Gente que pensa e fala.** Queremos ouvir todo mundo, e cada pessoa pode trazer ideias para melhorar o jeito como trabalhamos.
+- **Palavra cumprida.** Se você disse "vou ver isso", dá retorno, mesmo que ainda não tenha resolvido.
+- **Franqueza com respeito.** Discordâncias se resolvem direto com a pessoa, nunca pelas costas.
+- **Assumir o erro logo.** Erro assumido se resolve rápido; erro escondido vira problema.
+- **Cuidado com o que é dos outros:** o dinheiro e as informações dos nossos clientes, e o espaço dos colegas.
+- **Disciplina com horário e combinados.** Levamos a sério pontualidade e aviso antecipado.
+
+### Conheça a AmploPay
+- Site: https://www.amplopay.com.br/#sobre
+- Instagram: https://instagram.com/amplopay
+- Aplicativo: https://apps.apple.com/mx/app/amplopay/id6748853266
+
+> Este repositório faz parte de um processo seletivo. Todos os dados, nomes e valores usados aqui são **fictícios**.
+
+Neste desafio você vai montar, em pequeno, o tipo de sistema que está por trás de uma plataforma como a nossa, para mostrar que entende por onde o dinheiro passa.
+
 ## O que você entrega
 1. **`ESPECIFICACAO.md`**: suas respostas às 15 perguntas abaixo (3 por etapa). Escreva **antes** de programar. É a sua especificação.
 2. **O simulador rodando localmente**, com um README próprio de no máximo 3 comandos para subir.
