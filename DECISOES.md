@@ -1,0 +1,415 @@
+---
+title: Decisões do simulador de gateway AmploPay
+date: 2026-12-02
+status: active
+tags: [decisoes, arquitetura, teste-tecnico, amplopaysim]
+---
+
+# DECISOES.md — justificativa de todas as decisões
+
+> [!tip] TL;DR
+> Este documento registra **por que** cada escolha do simulador foi feita —
+> arquitetura, stack, processo de entrega e escopo. Ele cresce a cada fase:
+> toda decisão nova entra aqui antes (ou junto) do código.
+
+## Público
+
+Para quem revisar este repositório (revisor técnico e call de apresentação):
+você consegue avaliar a solução sabendo **o que foi escolhido, o que foi
+rejeitado e por quê**, sem precisar perguntar na call.
+
+Cada decisão tem a mesma estrutura: **Decisão → Por quê → Alternativas
+consideradas → Consequência**.
+
+---
+
+## 1. Monorepo com npm workspaces em vez de microsserviços independentes
+
+**Decisão:** todo o simulador vive em **um único repositório**, dividido em
+quatro workspaces (`backend`, `provider`, `webhook-receiver`, `frontend`),
+cada um um processo Node separado.
+
+**Por quê:**
+
+- A instrução de entrega é **abrir um PR neste repositório com a solução**.
+  Um PR = um repositório. Microsserviços em repositórios independentes
+  gerariam múltiplos PRs, e o revisor não conseguiria avaliar o sistema inteiro
+  de uma vez.
+- O desafio roda **na minha máquina, de graça, sem provedor real**. Não há
+  escala, equipe de plataforma nem deploys independentes que justifiquem o
+  custo de repositório/CI/pipeline por serviço.
+- Um `git clone` + `npm install` + `npm run dev` sobe **o sistema inteiro**.
+  O revisor não precisa montar quatro ambientes para ver o caminho do dinheiro.
+- O **diff da entrega é atômico**: backend, provedor, receptor, frontend e
+  documentação mudam juntos e são revisados juntos.
+
+**Alternativas consideradas:**
+
+| Alternativa | Por que ficou de fora |
+|---|---|
+| Microsserviços em repositórios separados | Impossível entregar como um PR; sobre-carrega o teste em DevOps sem medir conhecimento de pagamentos |
+| Tudo em um processo só | Misturaria gateway, provedor e receptor — justamente as fronteiras que o teste pede para demonstrar |
+| Monorepo com Turborepo/pnpm | Ferramenta extra sem ganho em 4 workspaces; npm já vem com Node |
+
+**Consequência:** mantemos **separação lógica real** — quatro processos,
+quatro portas, contratos HTTP entre eles — com o custo operacional de um
+repositório só. É um "monorepo de processos", não um monólito.
+
+---
+
+## 2. Entrega numa branch `cauan-lagrotta` deste repositório
+
+**Decisão:** a solução vive na branch **`cauan-lagrotta`**, aberta a partir de
+`main`, entregue via PR.
+
+**Por quê:**
+
+- Segue o padrão `firstname-lastname` em kebab-case descrito em
+  `fitcultural/PADROES-DE-ENTREGA.md`: a branch leva o nome de quem entrega
+  para **facilitar o lado de quem revisa** — identificação imediata, entrega
+  separada por branch, rastreio no fluxo de PRs.
+- O nome na branch é **identificação de entrega**, não alteração de autoria:
+  os commits continuam com o autor real (CauanLagrotta) no Git.
+
+**Alternativas considerada:** branch `solucao`, `feat/simulador` ou direto em
+`main` — todas pioram a identificação de quem revisar ou violam o padrão de
+não empurrar direto na default.
+
+**Consequência:** um PR `cauan-lagrotta` → `main` com todo o trabalho, histórico
+limpo por fase.
+
+---
+
+## 3. Padrão de commit: Conventional Commits em inglês, imperativo
+
+**Decisão:** formato `<tipo>: <descrição no imperativo>`, em inglês, com
+tipos `feat`, `fix`, `docs`, `test`, `chore`, `refactor`.
+
+**Por quê:** mesmo padrão de `fitcultural/PADROES-DE-ENTREGA.md` — escaneável
+na lista de commits e consistente com o restante das entregas.
+
+**Consequência:** o histórico conta uma mudança por commit; o diff do PR é
+fácil de seguir na call.
+
+---
+
+## 4. Node.js + Express + TypeScript no backend
+
+**Decisão:** `backend`, `provider` e `webhook-receiver` em **Node.js + Express +
+TypeScript**, executados com `tsx` (sem etapa de build no dev).
+
+**Por quê:**
+
+- O `ENUNCIADO.md` do desafio sugere explicitamente **Node (Express ou Fastify)** —
+  escolha alinhada ao enunciado e ao meu dia a dia.
+- **TypeScript** trava contratos entre gateway, provedor e receptor: o corpo de
+  um webhook e o payload de uma cobrança viram tipos, não interpretação livre.
+- **Express** é a menor fronteira HTTP possível para o que o teste pede:
+  rotas, middlewares e tratamento de erro sem framework desnecessário.
+- `tsx` elimina o passo de build durante o desenvolvimento — o ciclo
+  "mexeu, salvou, testou" fica curto.
+
+**Alternativas consideradas:**
+
+| Alternativa | Por que ficou de fora |
+|---|---|
+| Fastify | Também valia; Express é mais conhecido e suficiente para a carga do teste |
+| Python + FastAPI | Válida pelo `ENUNCIADO.md`, mas quebraria a homogeneidade de stack com o frontend e o reuso de tipos |
+| JavaScript puro | Perde a validação de contrato entre os serviços, que é parte do que se quer demonstrar |
+
+**Consequência:** um `tsconfig.base.json` único, `strict`, compartilhado pelos
+três serviços de backend.
+
+---
+
+## 5. React + Vite + TypeScript no frontend
+
+**Decisão:** frontend em **React 19 + Vite + TypeScript**, scaffolding do
+template oficial `react-ts`.
+
+**Por quê:**
+
+- O `ENUNCIADO.md` permite "HTML + JS puro ou React com Vite" — React com Vite foi a
+  sugestão do enunciado.
+- Três telas com estado (checkout, painel, suporte) e linha do tempo dinâmica
+  beneficiam-se de componentização; JS puro viraria manipulação manual de DOM.
+- Vite dev sobe em milissegundos e tem proxy para o backend — encaixa no
+  "3 comandos para subir".
+
+**Consequência:** o frontend fala com o gateway em `/api/*` (proxy do Vite →
+`localhost:3000`), sem CORS no desenvolvimento.
+
+---
+
+## 6. Tailwind CSS puro, sem shadcn/ui
+
+**Decisão:** estilo com **Tailwind v4** (plugin `@tailwindcss/vite`) e
+componentes escritos à mão.
+
+**Por quê:**
+
+- Visual de painel operacional (tabelas, badges, linha do tempo) é simples de
+  montar com utilitários; shadcn traria ~30 arquivos de dependência para um
+  teste que avalia caminho do dinheiro, não biblioteca de UI.
+- Zero configuração extra: v4 usa `@import "tailwindcss"` e o plugin do Vite.
+
+**Alternativas considerada:** shadcn/ui (bonito, mas setup e peso maiores),
+CSS puro (mais verboso para estados/badges).
+
+**Consequência:** responsabilidade de acessibilidade (contraste, focus ring,
+labels) é toda minha — sem component library puxando defaults.
+
+---
+
+## 7. Prisma + SQLite como banco
+
+**Decisão:** persistência em **SQLite via Prisma ORM**, arquivo único
+(`*.db`, ignorado no Git).
+
+**Por quê:**
+
+- O `ENUNCIADO.md` exige **tudo local e gratuito, sem instalar nada** — SQLite é um
+  arquivo.
+- **Prisma** dá migração versionada (`prisma migrate`), tipos gerados do
+  modelo para o TS e `db push` rápido em dev — sem servidor de banco.
+- O teste pede **lançamentos imutáveis, linha do tempo e idempotência**: o
+  modelagem relacional do Prisma deixa isso explícito no schema.
+
+**Alternativas considerada:** better-sqlite3 com SQL puro (menos camada, mas
+migração e tipos na mão); Drizzle (mais perto do SQL, menos tooling de
+migração pronta).
+
+**Consequência:** o schema do Prisma vira a **fonte da verdade do modelo de
+dados**; o arquivo do banco nunca entra no commit.
+
+---
+
+## 8. Provedor falso como aplicação Express separada (porta 4001)
+
+**Decisão:** o provedor (papel de banco/adquirente) é um **processo próprio**,
+com painel de controle (aprovar, recusar, atrasar, timeout, 500).
+
+**Por quê:**
+
+- O teste pede botões de falha **incluindo timeout de verdade** — só é fiel se
+  o provedor puder **segurar a resposta** por mais tempo que o limite do
+  gateway, o que exige um processo independente.
+- Fronteira real: o gateway só fala HTTP com ele, como falaria com uma
+  adquirente. Não existe chamada in-process "de facilitidade".
+- Ligar/desligar e reiniciar o provedor sem derrubar o gateway.
+
+**Consequência:** o gateway tem um cliente HTTP com timeout próprio; os modos
+de falha são configuração do provedor, não mock no meio do código do gateway.
+
+---
+
+## 9. Receptor de webhook do produtor como aplicação separada (porta 4002)
+
+**Decisção:** o "servidor do produtor" é um app pequeno e separado, com
+botão **ligar/desligar** e modos de resposta (200, 301, 500, lento).
+
+**Por quê:**
+
+- O **Caso C** exige provar que o gateway trata produtor fora do ar —
+  simulável só com um processo que pode recusar conexão de verdade.
+- Mostrar na tela de suporte as **tentativas de webhook** exige que o receptor
+  registre o que recebeu (e o que não recebeu, quando desligado).
+
+**Consequência:** o receptor é também a "prova" do caso C: log de eventos,
+histórico de tentativas vindo do gateway e controle de estado.
+
+---
+
+## 10. Portas fixas
+
+| Processo | Porta | Por quê |
+|---|---|---|
+| gateway (`backend`) | 3000 | padrão de dev Node; alvo do proxy do Vite |
+| provedor (`provider`) | 4001 | faixa 4xxx = serviços auxiliares, longe do front |
+| receptor (`webhook-receiver`) | 4002 | vizinho do provedor, mesma faixa |
+| frontend (Vite) | 5173 | padrão do Vite |
+
+**Consequência:** nenhuma porta em conflito com outros projetos locais; tudo
+declarado nos scripts `dev` e verificável com um `curl /health`.
+
+---
+
+## 11. Testes com Vitest + supertest
+
+**Decisão:** suíte de testes de API em **Vitest** com **supertest** (app
+Express exportado, sem subir porta em teste).
+
+**Por quê:**
+
+- As regras centrais do teste (idempotência, transições de status, assinatura
+  HMAC, retry de webhook) são **comportamento de API** — testável ponta a ponta
+  em memória.
+- Vitest compartilha a configuração de TS do ecossistema Vite/ESM sem setup
+  extra.
+
+**Consequência:** `npm run test` roda nos workspaces; nenhum teste roda em
+porta real em CI/local.
+
+---
+
+## 12. Dinheiro sempre em inteiro (centavos)
+
+**Decisão:** todo valor monetário é `number` **inteiro em centavos**
+(R$ 19,70 → `1970`), inclusive em API, banco e front.
+
+**Por quê:**
+
+- Exigência explícita do `ENUNCIADO.md` — e é a prática correta: `float` em dinheiro
+  gera erro de arredondamento (0.1 + 0.2 ≠ 0.3).
+- Um inteiro elimina toda a discussão de precisão decimal do caminho inteiro
+  da simulação.
+
+**Consequência:** formatar para real só na exibição (`Intl.NumberFormat`),
+nunca no cálculo.
+
+---
+
+## 13. Escopo: mínimo primeiro (etapas 1–3 + casos A e C), depois 4 e 5
+
+**Decisão:** entregar primeiro **cobrança → pagamento/provedor → webhook +
+tela de suporte + casos A e C**; em seguida **saldo/taxas (4) e saque (5) +
+caso B**.
+
+**Por quê:**
+
+- O `ENUNCIADO.md` define etapas 1–3 + suporte + casos A e C como **obrigatório** e
+  4–5 + caso B como **desejável** — priorizar o obrigatório reduz risco de
+  entrega parcial.
+- A tela de suporte (nota maior no gabarito de avaliação) depende das etapas
+  1–3, não de saldo/saque.
+
+**Consequência:** se o tempo apertar, a entrega continua completa no mínimo;
+as etapas 4–5 entram como incremento sobre base sólida.
+
+---
+
+## 14. `ESPECIFICACAO.md` antes do código
+
+**Decisão:** as **15 respostas** (3 por etapa) são escritas e revisadas
+**antes** de programar; mudanças de resposta durante a implementação são
+registradas no próprio documento.
+
+**Por quê:** é exigência do `ENUNCIADO.md` ("escreva antes de programar") e alinha
+implementação com raciocínio — a call pergunta o "porquê" das decisões.
+
+**Consequência:** o código implementa a especificação; divergências viram
+nota de mudança, não silêncio.
+
+---
+
+## 15. Idiomas
+
+**Decisão:** código, nomes de variáveis e mensagens de commit **em inglês**;
+documentação (`ESPECIFICACAO.md`, `DECISOES.md`, `casos/`, `LEIAME.md`) **em
+pt-BR**.
+
+**Por quê:** código em inglês é padrão de mercado e evita mistura em
+identificadores; a documentação é lida pelo avaliador em pt-BR.
+
+---
+
+## 16. Tudo local, sem Docker, sem serviço externo
+
+**Decisão:** nenhum container, provedor real, chave, senha ou dado real.
+Nomes, CPFs e e-mails são inventados.
+
+**Por quê:** regra do desafio ("tudo local e gratuito") e segurança — nada de
+credencial em repositório ou log.
+
+**Consequência:** o único pré-requisito é **Node.js ≥ 20** instalado.
+
+---
+
+## 17. HMAC-SHA256 e `Idempotency-Key` (previsto — detalhado na especificação)
+
+**Decisão:** webhooks assinados com **HMAC-SHA256** em header `X-Signature`
+(segredo compartilhado) e rotas de cobrança/saque com header **`Idempotency-Key`**.
+
+**Por quê:** é o padrão de mercado (Stripe, adquirentes) citado nas referências
+do `ENUNCIADO.md`; resolve, respectivamente, "evento é do gateway?" e "clique duplo /
+retry não cria cobrança/saque duplicado".
+
+**Consequência:** implementado nas etapas 1, 3 e 5 — as respostas completas
+ficam no `ESPECIFICACAO.md`.
+
+---
+
+## 18. Formatação e lint alinhados à regras que eu já utilizo
+
+**Decisão:** Prettier com `printWidth 120`, `tabWidth 4`, `trailingComma es5`,
+`singleQuote false`, `endOfLine lf`, `arrowParens always` ESLint com `no-console` (warn),
+`complexity` 10, `no-return-await` e `import/no-cycle` (error).
+
+**Por quê:** o review pré-commit apontou divergência entre a config inicial e a
+regra de qualidade do padrão da casa — alinhar evita achado e a config passa a
+ser a mesma que eu defenderia em produção.
+
+**Exceção documentada:** `console.log`/`console.error` **no boot** dos três
+serviços locais (override no `eslint.config.mjs`) — sem biblioteca de log neste
+escopo e a regra prevê `Util.info/error` do heimdall, que não existe aqui.
+
+**Consequência:** `npm run lint` roda ESLint na raiz **e** `oxlint` no
+frontend (cada workspace tem seu gate).
+
+---
+
+## 19. `/health` testado nos três serviços
+
+**Decisão:** `backend`, `provider` e `webhook-receiver` têm teste supertest do
+`/health` (+ 404 JSON), mesmo padrão nos três.
+
+**Por quê:** achado do review — só o backend tinha teste; contrato de erro
+JSON também era inconsistente (só o backend respondia 404 em JSON).
+
+**Consequência:** `npm test` roda 8 testes nos 3 workspaces de backend.
+
+---
+
+## 20. Enunciado do template renomeado para `ENUNCIADO.md`
+
+**Decisão:** o arquivo `readme.md` do template (enunciado do desafio) foi
+renomeado para **`ENUNCIADO.md`**, sem alterar o conteúdo. O `README.md` deste
+repositório é o nosso deliverable ("README próprio de no máximo 3 comandos").
+
+**Por quê:**
+
+- `README.md` é o arquivo que **GitHub e qualquer editor renderizam como
+  entrada do repositório** — manter o enunciado com o nome `readme.md` faria
+  dois arquivos que diferem **só na maiúscula** competirem pelo mesmo papel.
+- Em sistemas **case-insensitive** (macOS usa `core.ignorecase=true`), dois
+  caminhos que diferem só em maiúscula **conflitam no checkout**: um
+  sobrescreve o outro ou o `git add` falha — o revisor poderia nem ver um dos
+  arquivos.
+- `ENUNCIADO.md` resolve a colisão **mantendo o conteúdo original intacto** —
+  o enunciado continua acessível para referência durante a call.
+
+**Alternativas consideradas:**
+
+| Alternativa | Por que ficou de fora |
+|---|---|
+| Manter os dois como estão | Risco de conflito de checkout em macOS e de o GitHub renderizar o enunciado no lugar do nosso README |
+| Apagar o enunciado | Perde a referência local do desafio (regras, prazos, CASOS.md) |
+| Mover para `docs/enunciado.md` | Também funciona, mas `ENUNCIADO.md` na raiz é mais visível e o diff de rename é mínimo |
+
+**Consequência:** o diff do PR mostra um rename puro (sem mudança de
+conteúdo); o nosso `README.md` é inconfundível como ponto de entrada.
+
+---
+
+## Registro de mudanças
+
+| Data | Fase | Mudança |
+|---|---|---|
+| 2026-12-02 | Fase 0 | Documento criado com as decisões 1–17 |
+| 2026-12-02 | Fase 0 | Adicionadas decisões 18–19 após review (formatação P4F, testes de health) |
+| 2026-12-02 | Fase 0 | Renomeado `readme.md` → `ENUNCIADO.md`; decisão 20 registra o porquê; referências no doc apontam para `ENUNCIADO.md` |
+
+> [!note]
+> Toda fase nova acrescenta suas decisões aqui — inclusive as que mudaram
+> durante a implementação.
+
