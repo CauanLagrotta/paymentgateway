@@ -5,6 +5,9 @@ status: active
 tags: [decisoes, arquitetura, teste-tecnico, amplopaysim]
 ---
 
+> [!note] 
+> Os textos são gerados com apoio de IA para melhorar a experiência de leitura e revisão. **Todo o conteúdo foi revisado e corrigido por Cauan Lagrotta**
+
 # DECISOES.md — justificativa de todas as decisões
 
 > [!tip] TL;DR
@@ -401,6 +404,74 @@ conteúdo); o nosso `README.md` é inconfundível como ponto de entrada.
 
 ---
 
+## 21. Prisma 7 com adapter `better-sqlite3` e `prisma.config.ts`
+
+**Decisão:** o cliente Prisma roda com o **driver adapter
+`@prisma/adapter-better-sqlite3`** (engine JS, sem binário Rust) e a
+conexão vive no **`prisma.config.ts`** — não no `schema.prisma`.
+
+**Por quê:**
+
+- O Prisma 7 (versão resolvida pelo `npm install`) **removeu** `url` do
+  bloco `datasource` e o carregamento automático de `.env`: a API nova
+  exige `prisma.config.ts` com `import "dotenv/config"` e `datasource.url`.
+  Adotei a API atual em vez de fixar uma versão antiga — menos dívida para
+  explicar na call.
+- O adapter `better-sqlite3` é síncrono, rápido e o oficial da Prisma para
+  SQLite; roda em arquivo local, sem servidor.
+
+**Consequência:** `DATABASE_URL="file:./dev.db"` fica no `backend/.env`
+(local, **não é segredo** — só um caminho de arquivo; versionamos o
+`.env.example`) e o `src/db.ts` resolve o caminho absoluto a partir do
+diretório do backend (independe do cwd de quem sobe o serviço).
+
+---
+
+## 22. `String` para status e payloads em vez de `enum`/`Json`
+
+**Decisão:** no schema, `status`, `method` e tipos de evento são `String`
+com os valores documentados em comentário; payloads são `String` com JSON
+serializado.
+
+**Por quê:** **SQLite não suporta `enum` nem `Json` no Prisma** — as duas
+features caem em outros providers. A validação dos valores fica na
+aplicação (transições de status implementadas nas fases 1–5) e o índice/
+`UNIQUE` continua valendo para `String`.
+
+**Consequência:** o schema é portável e a regra de domínio (quais status
+existem) vive no código validado por teste, não escondida no DDL.
+
+---
+
+## 23. Seed idempotente + `db:init` como único passo de banco
+
+**Decisão:** `npm run db:init -w backend` cria o `.env` se faltar, roda
+`prisma generate`, `prisma migrate deploy` e o **seed idempotente**
+(upsert por `slug`) com três produtores fictícios: **Loja Ana**, **Rafa
+Cursos** e **Duda Infoprodutos** — os protagonistas do `CASOS.md`.
+
+**Por quê:**
+
+- O seed usa upsert: rodar duas vezes não duplica — teste de sanidade
+  barato e seguro em demo.
+- Os produtores já nascem com webhookUrl/segredo/taxa dos casos, então as
+  fases seguintes (casos A/B/C) têm dado pronto sem gambiarra.
+- Um único comando de setup elimina a sequência "lembra de fazer migrate,
+  depois seed" — entra no README com 3 comandos.
+
+**Consequência:** os segredos HMAC do seed são **fictícios e declarados
+como tal** (`whsec_*_ficticio_nada_real`) — nenhum segredo real no repo.
+
+> [!note] Dois pontos fechados pelo review da Fase 2
+> - **Sem coluna `currency`:** o simulador é BRL-only e a decisão 12 já
+>   define centavos como unidade; moeda fixa `BRL` documentada aqui em vez
+>   de coluna redundante em toda tabela.
+> - **`LedgerEntry` sem `updatedAt`** (append-only) é garantido pela
+>   **camada de serviço** — o schema não impede `update`/`delete` via
+>   Prisma; a imutabilidade será exercitada por teste nas fases 4–5.
+
+---
+
 ## Registro de mudanças
 
 | Data | Fase | Mudança |
@@ -408,8 +479,10 @@ conteúdo); o nosso `README.md` é inconfundível como ponto de entrada.
 | 2026-12-02 | Fase 0 | Documento criado com as decisões 1–17 |
 | 2026-12-02 | Fase 0 | Adicionadas decisões 18–19 após review (formatação P4F, testes de health) |
 | 2026-12-02 | Fase 0 | Renomeado `readme.md` → `ENUNCIADO.md`; decisão 20 registra o porquê; referências no doc apontam para `ENUNCIADO.md` |
+| 2026-12-02 | Fase 1 | Documento criado antes do código (15 respostas) |
+| 2026-12-02 | Fase 1 | Review: unificado modelo de saldo (reserva só no disponível); `PENDENTE`/`EXPIRADO` → `PAGO` com confirmação tardia (fecha Caso A); webhook pós-commit; matriz de `FALHOU` completa; estados do saque enumerados; Casos A/B/C com mecanismo de reprodução declarado |
+| 2026-12-03 | Fase 2 | Decisões 21–23: Prisma 7 (adapter + `prisma.config.ts`), `String` no lugar de `enum`/`Json` (restrição do SQLite), seed idempotente com os produtores dos casos |
 
 > [!note]
 > Toda fase nova acrescenta suas decisões aqui — inclusive as que mudaram
 > durante a implementação.
-

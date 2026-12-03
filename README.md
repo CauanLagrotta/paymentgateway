@@ -7,6 +7,7 @@ aviso ao produtor → saldo → saque. Nenhum dado real, nenhum provedor real.
 
 ```bash
 npm install
+npm run db:init -w backend   # cria .env, migra e semeia (3 produtores fictícios)
 npm run dev
 ```
 
