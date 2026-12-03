@@ -2,9 +2,16 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { randomUUID } from "node:crypto";
 import request from "supertest";
 import { createApp } from "../src/app.js";
-import { canTransition, isChargeStatus, type ChargeStatus } from "../src/domain/charge-states.js";
+import {
+    canTransition,
+    isChargeStatus,
+    originsFor,
+    CHARGE_STATUSES,
+    type ChargeStatus,
+} from "../src/domain/charge-states.js";
 import { buildPixCode, crc16 } from "../src/domain/pix-code.js";
 import { createTestDb, seedTestProducer, type TestDb } from "./helpers/test-db.js";
+import { fakeProvider } from "./helpers/fake-provider.js";
 import { effectiveIdempotencyKey, hashChargeRequest } from "../src/modules/charges/charges.service.js";
 
 const validPayload = () => ({
@@ -20,7 +27,7 @@ describe("POST /charges", () => {
 
     beforeAll(() => {
         db = createTestDb();
-        app = createApp(db.prisma);
+        app = createApp(db.prisma, { provider: fakeProvider() });
         return seedTestProducer(db.prisma);
     });
 
@@ -46,7 +53,8 @@ describe("POST /charges", () => {
             amount: 1970,
             method: "pix",
             pixCode: expect.stringContaining("000201"),
-            providerRef: null,
+            // Registro confirmado no provedor: a referência é o próprio id.
+            providerRef: res.body.id,
         });
         expect(res.body.buyer).toEqual({ name: "Comprador Fictício", email: "comprador@example.com" });
         expect(res.body.expiresAt).not.toBeNull();
@@ -221,7 +229,7 @@ describe("GET /charges/:id", () => {
 
     beforeAll(() => {
         db = createTestDb();
-        app = createApp(db.prisma);
+        app = createApp(db.prisma, { provider: fakeProvider() });
         return seedTestProducer(db.prisma);
     });
 
@@ -311,6 +319,15 @@ describe("charge state transitions (ESPECIFICACAO E1Q2)", () => {
         expect(isChargeStatus("PAGO")).toBe(true);
         expect(isChargeStatus("PROCESSANDO")).toBe(false);
         expect(isChargeStatus(42)).toBe(false);
+    });
+
+    it("should list as origins exactly the statuses that can reach each target (CAS guard)", () => {
+        for (const to of CHARGE_STATUSES) {
+            const origins = originsFor(to);
+            for (const from of CHARGE_STATUSES) {
+                expect(origins.includes(from)).toBe(canTransition(from, to));
+            }
+        }
     });
 });
 
