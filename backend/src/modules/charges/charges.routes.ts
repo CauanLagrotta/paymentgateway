@@ -1,0 +1,75 @@
+import { Router, type Request, type Response } from "express";
+import type { PrismaClient } from "@prisma/client";
+import { createCharge, getCharge, type CreateChargeResult, type FieldError } from "./charges.service.js";
+
+interface ChargeDeps {
+    prisma: PrismaClient;
+}
+
+function errorBody(code: string, message: string, details?: FieldError[]) {
+    return details ? { error: { code, message, details } } : { error: { code, message } };
+}
+
+function mapCreateResult(result: CreateChargeResult, res: Response): void {
+    switch (result.kind) {
+        case "created":
+            res.status(201).json(result.body);
+            return;
+        case "replayed":
+            // Mesma chave + mesmo payload = a mesma cobrança de volta (ESPECIFICACAO E1Q3).
+            res.status(200).json(result.body);
+            return;
+        case "invalid":
+            res.status(400).json(errorBody("validation_error", "dados da cobrança inválidos", result.details));
+            return;
+        case "missing_key":
+            res.status(400).json(errorBody("idempotency_key_required", "envie o cabeçalho Idempotency-Key"));
+            return;
+        case "invalid_key":
+            res.status(400).json(errorBody("idempotency_key_invalid", "Idempotency-Key com até 255 caracteres"));
+            return;
+        case "unknown_producer":
+            res.status(404).json(errorBody("producer_not_found", "X-Producer-Slug não encontrado"));
+            return;
+        case "conflict":
+            res.status(409).json(
+                errorBody("idempotency_conflict", "Idempotency-Key reutilizada com payload diferente")
+            );
+            return;
+        case "in_progress":
+            res.set("Retry-After", "1");
+            res.status(409).json(errorBody("request_in_progress", "pedido com esta chave ainda processando"));
+            return;
+    }
+}
+
+export function chargesRouter(deps: ChargeDeps): Router {
+    const router = Router();
+
+    router.post("/", async (req: Request, res: Response) => {
+        const result = await createCharge(deps, {
+            producerSlug: req.get("X-Producer-Slug") ?? "",
+            idempotencyKey: req.get("Idempotency-Key") ?? undefined,
+            input: req.body,
+        });
+        mapCreateResult(result, res);
+    });
+
+    router.get("/:id", async (req: Request, res: Response) => {
+        const slug = req.get("X-Producer-Slug") ?? "";
+        const producer = await deps.prisma.producer.findUnique({ where: { slug } });
+        if (!producer) {
+            res.status(404).json(errorBody("producer_not_found", "X-Producer-Slug não encontrado"));
+            return;
+        }
+        const rawId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+        const charge = await getCharge(deps, rawId ?? "", producer.id);
+        if (!charge) {
+            res.status(404).json(errorBody("charge_not_found", "cobrança não encontrada"));
+            return;
+        }
+        res.json(charge);
+    });
+
+    return router;
+}
