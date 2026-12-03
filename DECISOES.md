@@ -587,6 +587,116 @@ na revisão; o ramo é trivial.
 
 ---
 
+## 31. Registro no provedor na criação da cobrança (antes de persistir)
+
+**Decisão:** o `POST /charges` chama `POST /payments` do provedor **antes** do
+`INSERT` da cobrança; a resposta decide o estado de nascimento:
+
+| Resposta do provedor | Status de nascimento | `providerRef` |
+|---|---|---|
+| `approved` (cartão) | `PAGO` (+ `paidAt`) | id da cobrança |
+| `rejected` (cartão) | `RECUSADO` (+ motivo) | id da cobrança |
+| `pending` (Pix) | `PENDENTE` | id da cobrança |
+| timeout / 5xx / sem conexão | `AGUARDANDO_RESPOSTA` | `null` |
+
+Cobrança + eventos de linha do tempo + resposta da idempotência nascem numa
+única transação depois do registro. Idempotência é checada **antes** da chamada
+— replay/conflito nunca toca o provedor.
+
+**Por quê:** a Etapa 2 exige que cartão seja síncrono (aprovado/recusado na
+mesma chamada) e Pix nasça pendente; decidir o estado antes do INSERT evita
+janela em que a cobrança existe mas o provedor ainda não foi consultado.
+
+**Consequência:** quem perde a corrida de `Idempotency-Key` pode deixar um
+pagamento órfão no provedor (o `chargeId` perdedor nunca vira cobrança) —
+inofensivo no simulador. `timeout`/`error500` do painel valem para **Pix e
+cartão**; em Pix o botão "pagar Pix" (ou `decide`) é que gera o callback.
+
+---
+
+## 32. Timeout do provedor vira `AGUARDANDO_RESPOSTA`, nunca `FALHOU` na hora
+
+**Decisão:** sem desfecho do provedor (timeout, 5xx, conexão recusada) a
+cobrança nasce/vira `AGUARDANDO_RESPOSTA`. O desfecho fecha por **consulta**
+(`POST /charges/:id/check`, sob demanda) ou pelo **callback** do provedor:
+`approved` → `PAGO`, `rejected` → `RECUSADO`, e `unknown` (provedor respondeu
+404 — não tem a transação) → `FALHOU` quando o status é
+`AGUARDANDO_RESPOSTA` (aí sim é perda definitiva de pista), ou só evento de
+evidência `charge.provider_unknown` caso contrário. Falha de transporte na
+consulta (`unreachable`) não fecha nada — ver DECISOES 36.
+
+**Por quê:** E2Q2 — timeout é "não sei", não "deu errado"; o provedor pode ter
+efetivado antes da conexão cair (Caso B). `FALHOU` mentiria ao produtor e
+convidaria a reprocessar pagamento já feito. O `check` exige
+`X-Producer-Slug` com o mesmo ownership do `GET`.
+
+---
+
+## 33. Callback do provedor: dedup por `event_id` na mesma transação dos efeitos
+
+**Decisão:** `POST /provider-callbacks` recebe
+`{ eventId, type, chargeId, amount }`. O `INSERT` do `ProviderCallback`
+(`eventId @unique`) corre **na mesma transação** da transição de status e do
+evento de linha do tempo; aviso repetido → conflito no UNIQUE → **200
+`{ duplicate: true }`** sem efeito. `applied: false` (200) quando a transição é
+proibida pelo grafo (segundo aviso de cobrança já `PAGO`) — o event_id ainda é
+gravado como prova. Valor divergente → registro como prova
+(`processedAt: null`) + evento `charge.callback_ignored` + **409**. Cobrança
+desconhecida → grava mesmo assim + 404. Corpo inválido → 400 com `details`.
+
+**Por quê:** E2Q3 — efeitos do aviso atômicos com o dedup; entrega é
+at-least-once, efetivo é exactly-once. **Sem assinatura HMAC** neste sentido:
+é tráfego local gateway↔provedor (a assinatura HMAC é Etapa 3, gateway→produtor).
+
+---
+
+## 34. Expiração do Pix: varredura sob demanda + `PIX_EXPIRES_MINUTES`
+
+**Decisão:** `PENDENTE` com `expiresAt` vencido vira `EXPIRADO` quando o
+`GET /charges/:id` ou o `check` enxerga a cobrança (`expireChargeIfDue`) — sem
+timer em background. A janela é `PIX_EXPIRES_MINUTES` (default **30**; `0` =
+nasce vencida, para reproduzir o Caso A sem esperar), lida por chamada.
+
+**Por quê:** timer oculto cria efeito colateral difícil de testar e de
+demonstrar; varredura sob demanda é determinística e a tela de suporte (Fase 7)
+pode forçar a leitura. `EXPIRADO → PAGO` continua aberto para confirmação
+tardia do Pix (fecha o Caso A).
+
+---
+
+## 35. Replay devolve a resposta original gravada; estado atual é o `GET`
+
+**Decisão:** o replay de idempotência (200) devolve o corpo gravado na criação
+(estado no momento do 201), não re-consulta o banco nem o provedor. Quem quer o
+estado atual usa `GET /charges/:id`.
+
+**Por quê:** semântica canônica de idempotência (replay = a mesma resposta);
+evita que a resposta mude de "conteúdo" entre chamadas com a mesma chave.
+
+---
+
+## 36. `check` distingue "não existe" de "não respondeu"; transição com CAS
+
+**Decisão:** a consulta ao provedor devolve cinco desfechos — `approved`,
+`rejected`, `pending`, `unknown` (HTTP 404: sem a transação) e
+`unreachable` (timeout, 5xx, conexão recusada, corpo ilegível). Só `unknown`
+com status `AGUARDANDO_RESPOSTA` vira `FALHOU`; `unreachable` **não mexe no
+status** e grava evento `charge.provider_unreachable` como prova da tentativa. `pending` também grava evento
+(`charge.provider_pending`) para a tela de suporte enxergar a consulta.
+
+As transições passam a usar **CAS** no `UPDATE` (`updateMany` com guard
+`status IN (origens permitidas)`): o status é comparado na própria escrita,
+fechando a corrida entre ler e escrever (dois avisos simultâneos não aplicam
+duas vezes; o INSERT do `event_id` e a transição correm na mesma transação
+interativa).
+
+**Por quê:** review da Fase 4 — provedor fora do ar no `check` marcava
+`FALHOU` **irreversível** (estado final, callback não recupera), exatamente o
+cenário que a E2Q2 manda tratar como "não sei"; e o guard lido fora da
+transação permitia estado final com `paidAt` em cobrança `RECUSADO`.
+
+---
+
 ## Registro de mudanças
 
 | Data | Fase | Mudança |
@@ -600,6 +710,9 @@ na revisão; o ramo é trivial.
 | 2026-12-03 | Fase 2 | Fase 1 e 2 commitadas (6 commits, `7308f82`…`90f6422`); push pendente de permissão WRITE |
 | 2026-12-03 | Fase 3 | Decisões 24–28: headers obrigatórios, 201/200/409 por idempotência, Pix EMV com CRC16, shape de erro único, transação atômica |
 | 2026-12-03 | Fase 3 | Review BLOCK corrigido (13 achados): decisão 29 — chave de idempotência escopada por produtor+endpoint e ownership no GET; teto de amount, 413 do body-parser, aresta fora da spec removida, hash do corpo cru |
+| 2026-12-03 | Fase 4 | Decisões 31–35: registro no provedor antes do INSERT (estado de nascimento), timeout → `AGUARDANDO_RESPOSTA` + `check`, callback dedupado por `event_id` na mesma transação, expiração sob demanda com `PIX_EXPIRES_MINUTES`, replay = resposta original |
+| 2026-12-03 | Fase 4 | Review BLOCK corrigido (8 achados): decisão 36 — `unreachable` ≠ `unknown` no `check`, CAS nas transições, XSS no painel do provedor (formato `ch_` + escape), `PIX_EXPIRES_MINUTES` vazio, eventos de evidência, docs |
+| 2026-12-03 | Fase 4 | Re-review APPROVE; 3 LOWs cosméticos corrigidos: `safeId` no painel (contexto `onclick`), `from` da timeline relido dentro da transação, comentário do grafo atualizado |
 
 > [!note]
 > Toda fase nova acrescenta suas decisões aqui — inclusive as que mudaram

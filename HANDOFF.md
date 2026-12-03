@@ -2,12 +2,14 @@
 
 > [!tip] TL;DR
 > Simulador de gateway AmploPay (teste técnico) em `/home/c2000/projects/paymentgateway`,
-> branch `cauan-lagrotta`. **Fases 0–2 feitas** (Fase 1 e 2 **não commitadas**).
-> Próximo passo exato: **commitar Fase 1 + Fase 2 com o plano já aprovado/pendente de OK
-> do usuário** (ver "Próximo passo"), depois iniciar a Fase 3 (Etapa 1 — cobrança).
+> branch `cauan-lagrotta`. **Fases 0–3 commitadas**; **Fase 4 (Etapa 2 — pagamento
+> e provedor) implementada — `/review` APPROVE** (8 achados + 3 LOWs corrigidos;
+> 81 testes verdes). Branch **pushada no fork** `CauanLagrotta/paymentgateway` (sem PR).
+> Próximo passo exato: plano `/smart-commit` → **esperar OK do usuário** →
+> commitar + push no fork → Fase 5 (Etapa 3 — webhook).
 > **Nunca commitar/push sem permissão explícita do usuário.**
 
-Atualizado em: 2026-12-03 (após conclusão e review da Fase 2).
+Atualizado em: 2026-12-03 (Fase 4 aprovada no `/review`).
 
 ---
 
@@ -37,7 +39,11 @@ para **todas** as fases:
    `npm run lint`, `npx prettier --check .`, `npm test` — tudo verde, e os 4
    processos do `npm run dev` respondendo `/health`.
 6. **Idioma:** respostas e comentários em pt-BR; nomes de código em inglês.
-7. Escopo mínimo primeiro (ver "Fases").
+7. **Ao final de cada etapa/fase:** mandar ao usuário **um `curl` pronto para
+   copiar e colar de cada chamada nova** da API (como foi feito na Fase 3) —
+   o usuário testa via terminal. Incluir sempre o de criação, os de erro
+   relevantes e o de consulta.
+8. Escopo mínimo primeiro (ver "Fases").
 
 ---
 
@@ -48,8 +54,8 @@ para **todas** as fases:
 | **0** | Scaffold do monorepo (workspaces, Express/TS ×4, Vite/React/Tailwind, Vitest, tooling) | ✅ concluída | ✅ **7 commits** na `cauan-lagrotta` (`884fc81`…`093dcc9`) |
 | **1** | `ESPECIFICACAO.md` — 15 respostas antes do código | ✅ concluída + review feito (2 HIGH corrigidos) | ✅ commitada (`7308f82`) com a Fase 2 |
 | **2** | Prisma + SQLite: schema (9 modelos), migração `init`, adapter `better-sqlite3` + `prisma.config.ts`, seed idempotente, `db:init`, 8 testes de constraints | ✅ concluída; `/review` WARNING corrigido; **commits `cb6e6e4`…`b015747`** | ✅ commitada |
-| **3** | Etapa 1 do enunciado — **Cobrança** (`POST /charges`, `Idempotency-Key`, estados, Pix EMV) | ✅ `/review` **BLOCK corrigido** (1 HIGH: chave escopada por produtor → decisão 29; 5 MEDIUM/7 LOW) — 27 testes novos, **37/37** | ⛔ aguardando re-review + OK do usuário |
-| **4** | Etapa 2 — **Pagamento e provedor** (provedor fake :4001, callbacks/dedup) | ⬜ pendente | — |
+| **3** | Etapa 1 do enunciado — **Cobrança** (`POST /charges`, `Idempotency-Key`, estados, Pix EMV) | ✅ `/review` BLOCK (1 HIGH) corrigido → **APPROVE** no re-review; 27 testes novos, **37/37** | ✅ commitada (`e82457f`…`75d6d13`) |
+| **4** | Etapa 2 — **Pagamento e provedor** (registro no provedor, callbacks/dedup, `check`, painel) | ✅ **`/review` APPROVE** — 8 achados + 3 LOWs corrigidos; 62 backend + 16 provedor verdes; smoke HIGH e dev vivo ok | ⛔ aguardando plano `/smart-commit` + OK do usuário |
 | **5** | Etapa 3 — **Aviso ao produtor** (webhook assinado HMAC, 3 tentativas, fila morta) | ⬜ pendente | — |
 | **6** | **Tela de suporte** (linha do tempo: eventos, tentativas, lançamentos) | ⬜ pendente | — |
 | **7** | **Frontend** (fluxo no Vite :5173) | ⬜ pendente | — |
@@ -78,17 +84,25 @@ para **todas** as fases:
 
 ## 3. Próximo passo (passo exato)
 
-1. **Fase 3 em review** (`/review` via subagente P4F). Aprovado o review →
-   apresentar plano `/smart-commit` e **esperar OK do usuário** para commitar.
-   Arquivos da Fase 3: `backend/src/domain/charge-states.ts`,
-   `backend/src/domain/pix-code.ts`, `backend/src/lib/hash.ts`,
-   `backend/src/modules/charges/*`, `backend/src/app.ts`,
-   `backend/test/charges.test.ts`, `backend/test/helpers/test-db.ts`,
-   `eslint.config.mjs` (console do `app.ts`), `DECISOES.md`, `HANDOFF.md`.
-2. Com permissão: commits na `cauan-lagrotta` (padrão fitcultural).
-   **Não fazer push** — ver bloqueio abaixo.
-3. Iniciar a **Fase 4** (Etapa 2 — pagamento e provedor).
-4. Ao final de cada fase: atualizar `DECISOES.md` e a tabela deste arquivo.
+1. **Fase 4 revisada — APPROVE** (re-review P4F + 3 LOWs cosméticos corrigidos
+   depois). Próximo: apresentar plano `/smart-commit` e **esperar OK do usuário**
+   para commitar.
+   Arquivos da Fase 4:
+   - `backend/src/modules/provider/provider-client.ts` (env lazy, `unreachable`),
+   - `backend/src/modules/charges/{charges.service,charges.routes,transitions,callbacks.service,callbacks.routes}.ts`,
+   - `backend/src/domain/charge-states.ts` (`originsFor` p/ guard de CAS),
+   - `backend/src/lib/prisma-errors.ts` (P2002 compartilhado),
+   - `backend/src/app.ts` (injeta `provider` + monta `/provider-callbacks`),
+   - `backend/test/{payments.test.ts,charges.test.ts,helpers/fake-provider.ts}`,
+   - `provider/src/{app.ts,store.ts}`, `provider/test/*`, `provider/tsconfig.json`,
+   - `backend/.env.example`, `DECISOES.md` (31–36), `HANDOFF.md`.
+2. Com permissão: commits na `cauan-lagrotta` (padrão fitcultural) e
+   `git push fork cauan-lagrotta` (push na base continua READ-only — ver
+   bloqueios). **PR continua não aberto** (ordem do usuário).
+3. Iniciar a **Fase 5** (Etapa 3 — webhook assinado HMAC, 3 tentativas,
+   fila morta + receptor no `:4002`).
+4. Ao final de cada fase: atualizar `DECISOES.md`, a tabela deste arquivo e
+   **mandar os `curl` de cada chamada nova** (regra 7 do workflow).
 
 <details>
 <summary>Plano de commits das Fases 1+2 (JÁ COMMITADO em 03/12 — referência)</summary>
@@ -108,27 +122,34 @@ para **todas** as fases:
 
 ## 4. Bloqueios conhecidos
 
-- **Push para `origin` (`amplopaydevelop/paymentgateway`) está bloqueado:**
-  a conta `CauanLagrotta` tem permissão **READ** (erro 403 no push). Precisa
-  liberar **Write** ou o usuário indicar repo próprio. Commits ficam locais
-  até lá.
-- **PR `cauan-lagrotta` → `main`:** só abrir **ao final dos itens mínimos**
-  (fases 3–8), conforme instrução do usuário.
-- **Fase 1 (`ESPECIFICACAO.md`):** usuário analisando — não commitar sem
-  liberação expressa.
+- ~~**Push para `origin` bloqueado (READ/403)**~~ — **RESOLVIDO em 03/12:**
+  seguiu o fluxo do `fitcultural` — fork `CauanLagrotta/paymentgateway` +
+  remote `fork` + `git push -u fork cauan-lagrotta` (branch **enviada**, 20
+  commits até `75d6d13`, trackeando `fork/cauan-lagrotta`). Push na base
+  continua READ-only; tudo vai pelo fork.
+- **PR `cauan-lagrotta` → `main`:** **não abrir ainda** — instrução explícita
+  do usuário (03/12): só o push por enquanto; o PR segue a regra de abrir
+  **ao final dos itens mínimos** (fases 3–8). Comando quando chegar a hora:
+  `gh pr create -R amplopaydevelop/paymentgateway -B main -H CauanLagrotta:cauan-lagrotta`.
 - **Entrega:** até **04/12 17:05**; call de review **07/12**.
 
 ---
 
 ## 5. Estado do repo (2026-12-03)
 
-- Branch `cauan-lagrotta` com **16 commits** (3 do template + 7 da Fase 0 +
-  6 das Fases 1–2: `7308f82`…`90f6422`).
-- Working tree **suja com a Fase 3** (esperado, aguardando review/OK):
-  `backend/src/domain/`, `backend/src/lib/`, `backend/src/modules/`,
-  `backend/test/charges.test.ts`, `backend/test/helpers/`, alterações em
-  `backend/src/app.ts`, `backend/test/health.test.ts`, `eslint.config.mjs`,
-  `DECISOES.md`, `HANDOFF.md`.
+- Branch `cauan-lagrotta` com **20 commits** (3 do template + 7 da Fase 0 +
+  6 das Fases 1–2 (`7308f82`…`90f6422`) + 4 da Fase 3
+  (`e82457f`…`75d6d13`)).
+- **Remotes:** `origin` = `amplopaydevelop/paymentgateway` (base, READ);
+  `fork` = `CauanLagrotta/paymentgateway` (dono, escrita). A branch
+  `cauan-lagrotta` está **pushada no fork** (até `75d6d13`) e trackea
+  `fork/cauan-lagrotta` — mesmo fluxo do `fitcultural`. Commits novos:
+  `git push fork cauan-lagrotta`.
+- Working tree **suja com a Fase 4** (esperado, aguardando review/OK):
+  `backend/src/modules/`, `backend/src/lib/prisma-errors.ts`,
+  `backend/src/app.ts`, `backend/test/{payments,charges}.ts`,
+  `backend/test/helpers/fake-provider.ts`, `provider/src/*`,
+  `provider/test/*`, `provider/tsconfig.json`, `DECISOES.md`, `HANDOFF.md`.
 - `backend/.env` e `backend/dev.db` existem localmente e estão **gitignored**
   (ok — `DATABASE_URL` só aponta caminho de arquivo, não é segredo; versão
   versionada é `.env.example`).
@@ -140,6 +161,11 @@ para **todas** as fases:
 - Processos dev: `nohup npm run dev > /tmp/opencode/dev-fase0.log 2>&1 &`
   (4 processos: gateway `:3000`, provedor `:4001`, receptor `:4002`, Vite
   `:5173` com proxy `/api` → 3000). Parar: `kill <pid>` do log.
+  `tsx watch` reinicia sozinho ao salvar arquivo.
+- Env do provedor: `GATEWAY_CALLBACK_URL` (default
+  `http://localhost:3000/provider-callbacks`); do gateway: `PROVIDER_URL`
+  (default `http://localhost:4001`), `PROVIDER_TIMEOUT_MS` (2000),
+  `PIX_EXPIRES_MINUTES` (30; `0` = nasce vencida — reproduz o Caso A).
 
 ---
 
@@ -170,8 +196,8 @@ curl -s -o /dev/null -w "%{http_code}" localhost:5173/   # frontend
 |---|---|
 | `HANDOFF.md` (este) | estado do trabalho + workflow + próximo passo |
 | `ENUNCIADO.md` | enunciado original do teste (5 etapas + 15 perguntas) |
-| `ESPECIFICACAO.md` | Fase 1 — contrato das 15 respostas (uncommitted) |
-| `DECISOES.md` | decisões 1–23 + registro por fase (atualizar sempre) |
+| `ESPECIFICACAO.md` | Fase 1 — contrato das 15 respostas (commitada) |
+| `DECISOES.md` | decisões 1–36 + registro por fase (atualizar sempre) |
 | `CASOS.md` | casos A–D a reproduzir |
 | `README.md` | como subir (3 comandos) |
 
@@ -182,3 +208,8 @@ curl -s -o /dev/null -w "%{http_code}" localhost:5173/   # frontend
 | Data | Mudança |
 |---|---|
 | 2026-12-03 | HANDOFF.md criado com workflow, status das fases 0–2, plano de commits e próximo passo |
+| 2026-12-03 | Fases 1–2 commitadas (6 commits); Fase 3 implementada, revisada e commitada (4 commits `e82457f`…`75d6d13`); regra 7 dos `curl` por etapa adicionada ao workflow |
+| 2026-12-03 | Fase 4 implementada (Etapa 2): registro no provedor, callbacks com dedup, `check`, expiração, painel do provedor — validações verdes, `/review` em andamento |
+| 2026-12-03 | Fork `CauanLagrotta/paymentgateway` criado; remote `fork` adicionado; branch `cauan-lagrotta` pushada (20 commits, `75d6d13`) — **PR ainda não aberto** (ordem do usuário) |
+| 2026-12-03 | Review Fase 4: **BLOCK** (1 HIGH + 3 MEDIUM + 4 LOW) → todos corrigidos (DECISOES 36: `unreachable` ≠ `unknown`, CAS nas transições, XSS do painel, `PIX_EXPIRES_MINUTES` vazio, eventos de evidência); 62+16 testes verdes; re-review em andamento |
+| 2026-12-03 | Re-review Fase 4: **APPROVE** (8 achados confirmados resolvidos, 81 testes); 3 LOWs finais corrigidos (escape de handler do painel com `safeId`, `from` da timeline relido na transação, comentário obsoleto do grafo) — gates re-verdes |
