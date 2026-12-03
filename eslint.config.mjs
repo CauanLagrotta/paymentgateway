@@ -1,4 +1,5 @@
 import js from "@eslint/js";
+import globals from "globals";
 import tseslint from "typescript-eslint";
 import importPlugin from "eslint-plugin-import";
 import prettier from "eslint-config-prettier";
@@ -17,6 +18,10 @@ export default tseslint.config(
     ...tseslint.configs.recommended,
     {
         plugins: { import: importPlugin },
+        files: ["**/*.{ts,tsx,mjs,js}"],
+        languageOptions: {
+            globals: { ...globals.node },
+        },
         rules: {
             "no-console": "warn",
             "no-return-await": "error",
@@ -26,8 +31,14 @@ export default tseslint.config(
         },
     },
     {
-        // exceção documentada em DECISOES.md: boot log dos serviços locais
-        files: ["backend/src/index.ts", "provider/src/index.ts", "webhook-receiver/src/index.ts"],
+        // exceção documentada em DECISOES.md: boot log e scripts locais
+        files: [
+            "backend/src/index.ts",
+            "provider/src/index.ts",
+            "webhook-receiver/src/index.ts",
+            "backend/prisma/seed.ts",
+            "backend/scripts/*.mjs",
+        ],
         rules: {
             "no-console": ["warn", { allow: ["log", "error"] }],
         },
