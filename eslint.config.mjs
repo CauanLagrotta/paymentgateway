@@ -31,9 +31,11 @@ export default tseslint.config(
         },
     },
     {
-        // exceção documentada em DECISOES.md: boot log e scripts locais
+        // exceção documentada em DECISOES.md (27): log de erro do error
+        // handler fica só no servidor; boot log e scripts locais também.
         files: [
             "backend/src/index.ts",
+            "backend/src/app.ts",
             "provider/src/index.ts",
             "webhook-receiver/src/index.ts",
             "backend/prisma/seed.ts",
