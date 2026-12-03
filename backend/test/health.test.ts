@@ -16,6 +16,6 @@ describe("gateway", () => {
         const res = await request(app).get("/rota-que-nao-existe");
 
         expect(res.status).toBe(404);
-        expect(res.body).toEqual({ error: "not_found" });
+        expect(res.body).toEqual({ error: { code: "not_found", message: "rota não encontrada" } });
     });
 });
