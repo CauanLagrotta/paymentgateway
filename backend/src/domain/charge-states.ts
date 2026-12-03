@@ -1,6 +1,6 @@
 // Estados da cobrança (ESPECIFICACAO.md, Etapa 1 Q2) — fonte da verdade
-// das transições permitidas. Hoje é exercitada pelos testes de contrato;
-// as fases 2+ (pagamento/saldo) passam a chamá-la ao transicionar status.
+// das transições permitidas. Exercitada pelos testes de contrato e chamada
+// pelas transições de status (`transitions.ts`, `callbacks.service.ts`).
 
 export const CHARGE_STATUSES = ["PENDENTE", "AGUARDANDO_RESPOSTA", "PAGO", "RECUSADO", "FALHOU", "EXPIRADO"] as const;
 
@@ -28,4 +28,13 @@ export function isChargeStatus(value: unknown): value is ChargeStatus {
 
 export function canTransition(from: ChargeStatus, to: ChargeStatus): boolean {
     return TRANSITIONS[from].includes(to);
+}
+
+/**
+ * Status a partir dos quais `to` é alcançável — inverso do grafo, usado como
+ * guard de comparação-e-troca (CAS) no UPDATE: fecha a corrida entre ler o
+ * status e escrever o novo (dois avisos simultâneos não aplicam duas vezes).
+ */
+export function originsFor(to: ChargeStatus): readonly ChargeStatus[] {
+    return (Object.keys(TRANSITIONS) as ChargeStatus[]).filter((from) => canTransition(from, to));
 }
