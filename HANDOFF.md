@@ -46,9 +46,9 @@ para **todas** as fases:
 | Fase | O que é | Status | Commit |
 |---|---|---|---|
 | **0** | Scaffold do monorepo (workspaces, Express/TS ×4, Vite/React/Tailwind, Vitest, tooling) | ✅ concluída | ✅ **7 commits** na `cauan-lagrotta` (`884fc81`…`093dcc9`) |
-| **1** | `ESPECIFICACAO.md` — 15 respostas antes do código | ✅ concluída + review feito (2 HIGH corrigidos) | ⛔ **NÃO commitada** — usuário está analisando; **não commitar até ele liberar** |
-| **2** | Prisma + SQLite: schema (9 modelos), migração `init`, adapter `better-sqlite3` + `prisma.config.ts`, seed idempotente, `db:init`, 8 testes de constraints | ✅ código pronto; `/review` feito (WARNING) e **todos os 8 achados corrigidos**; validações verdes (16/16 testes) | ⛔ **NÃO commitada** — plano de 5 commits apresentado, aguardando OK do usuário (ver "Próximo passo") |
-| **3** | Etapa 1 do enunciado — **Cobrança** (`POST /charges`, `Idempotency-Key`, estados) | ⬜ pendente | — |
+| **1** | `ESPECIFICACAO.md` — 15 respostas antes do código | ✅ concluída + review feito (2 HIGH corrigidos) | ✅ commitada (`7308f82`) com a Fase 2 |
+| **2** | Prisma + SQLite: schema (9 modelos), migração `init`, adapter `better-sqlite3` + `prisma.config.ts`, seed idempotente, `db:init`, 8 testes de constraints | ✅ concluída; `/review` WARNING corrigido; **commits `cb6e6e4`…`b015747`** | ✅ commitada |
+| **3** | Etapa 1 do enunciado — **Cobrança** (`POST /charges`, `Idempotency-Key`, estados, Pix EMV) | ✅ `/review` **BLOCK corrigido** (1 HIGH: chave escopada por produtor → decisão 29; 5 MEDIUM/7 LOW) — 27 testes novos, **37/37** | ⛔ aguardando re-review + OK do usuário |
 | **4** | Etapa 2 — **Pagamento e provedor** (provedor fake :4001, callbacks/dedup) | ⬜ pendente | — |
 | **5** | Etapa 3 — **Aviso ao produtor** (webhook assinado HMAC, 3 tentativas, fila morta) | ⬜ pendente | — |
 | **6** | **Tela de suporte** (linha do tempo: eventos, tentativas, lançamentos) | ⬜ pendente | — |
@@ -78,25 +78,31 @@ para **todas** as fases:
 
 ## 3. Próximo passo (passo exato)
 
-1. **Apresentar/reapresentar o plano de commits da Fase 1 + 2** (já montado)
-   e **esperar o OK do usuário** para commitar:
-
-   | # | Mensagem | Arquivos |
-   |---|---|---|
-   | 1 | `docs: add gateway simulator specification` | `ESPECIFICACAO.md` |
-   | 2 | `feat: add prisma schema, migration and seed` | `backend/prisma/**`, `backend/prisma.config.ts`, `backend/src/db.ts`, `backend/.env.example`, `backend/scripts/`, `backend/package.json`, `package-lock.json`, `backend/tsconfig.json` |
-   | 3 | `test: add prisma constraint tests` | `backend/test/prisma.test.ts` |
-   | 4 | `chore: allow node globals and console in local scripts` | `eslint.config.mjs` |
-   | 5 | `docs: record phase 2 decisions and db setup` | `DECISOES.md`, `README.md` |
-
-   Obs.: `DECISOES.md` tem linhas das Fases 1 e 2 no registro — entra inteiro
-   no commit 5 (ou dividir com `git add -p` se o usuário pedir rastreio por fase).
-
-2. Com permissão: `git add` dos paths acima + `git commit` (um por linha) na
-   branch `cauan-lagrotta`. **Não fazer push** — ver bloqueio abaixo.
-3. Iniciar a **Fase 3** (Etapa 1 — cobrança): implementar, testar, rodar
-   `/review`, apresentar plano `/smart-commit`, esperar OK.
+1. **Fase 3 em review** (`/review` via subagente P4F). Aprovado o review →
+   apresentar plano `/smart-commit` e **esperar OK do usuário** para commitar.
+   Arquivos da Fase 3: `backend/src/domain/charge-states.ts`,
+   `backend/src/domain/pix-code.ts`, `backend/src/lib/hash.ts`,
+   `backend/src/modules/charges/*`, `backend/src/app.ts`,
+   `backend/test/charges.test.ts`, `backend/test/helpers/test-db.ts`,
+   `eslint.config.mjs` (console do `app.ts`), `DECISOES.md`, `HANDOFF.md`.
+2. Com permissão: commits na `cauan-lagrotta` (padrão fitcultural).
+   **Não fazer push** — ver bloqueio abaixo.
+3. Iniciar a **Fase 4** (Etapa 2 — pagamento e provedor).
 4. Ao final de cada fase: atualizar `DECISOES.md` e a tabela deste arquivo.
+
+<details>
+<summary>Plano de commits das Fases 1+2 (JÁ COMMITADO em 03/12 — referência)</summary>
+
+| # | Mensagem | Commits |
+|---|---|---|
+| 1 | `docs: add gateway simulator specification` | `7308f82` |
+| 2 | `feat: add prisma schema, migration and seed` | `cb6e6e4` |
+| 3 | `test: add prisma constraint tests` | `7eb3391` |
+| 4 | `chore: allow node globals and console in local scripts` | `2ff16b5` |
+| 5 | `docs: record phase 2 decisions and db setup` | `b015747` |
+| 6 | `docs: add handoff with phase status and next steps` | `90f6422` |
+
+</details>
 
 ---
 
@@ -116,19 +122,19 @@ para **todas** as fases:
 
 ## 5. Estado do repo (2026-12-03)
 
-- Branch `cauan-lagrotta`, 7 commits locais da Fase 0 (mais 3 commits antigos
-  do template: `382a997`, `5f09b06`, `09883c8`).
-- Working tree **sujo** com tudo da Fases 1–2 (ver `git status` — é esperado):
-  `ESPECIFICACAO.md` (untracked), `backend/prisma/**`, `prisma.config.ts`,
-  `src/db.ts`, `test/prisma.test.ts`, `scripts/`, `.env.example`, alterações em
-  `package.json`, `tsconfig.json`, `eslint.config.mjs`, `DECISOES.md`,
-  `README.md`, `package-lock.json`.
+- Branch `cauan-lagrotta` com **16 commits** (3 do template + 7 da Fase 0 +
+  6 das Fases 1–2: `7308f82`…`90f6422`).
+- Working tree **suja com a Fase 3** (esperado, aguardando review/OK):
+  `backend/src/domain/`, `backend/src/lib/`, `backend/src/modules/`,
+  `backend/test/charges.test.ts`, `backend/test/helpers/`, alterações em
+  `backend/src/app.ts`, `backend/test/health.test.ts`, `eslint.config.mjs`,
+  `DECISOES.md`, `HANDOFF.md`.
 - `backend/.env` e `backend/dev.db` existem localmente e estão **gitignored**
   (ok — `DATABASE_URL` só aponta caminho de arquivo, não é segredo; versão
   versionada é `.env.example`).
 - Banco: SQLite `backend/dev.db`, migração única `prisma/migrations/*_init/`
-  (**recriada** em 03/12 para corrigir ordem de colunas — ainda não commitada;
-  depois de commitada é imutável).
+  (commitada na Fase 2 — a partir daqui é imutável; correção só via migração
+  nova).
 - Seed: 3 produtores fictícios (Loja Ana, Rafa Cursos, Duda Infoprodutos) já
   populados — protagonistas do `CASOS.md`.
 - Processos dev: `nohup npm run dev > /tmp/opencode/dev-fase0.log 2>&1 &`

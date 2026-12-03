@@ -50,7 +50,8 @@ model Charge {
   pixCode        String?
   /// Referência da transação no provedor.
   providerRef    String?
-  /// Chave de idempotência do pedido (header Idempotency-Key).
+  /// Chave efetiva `${producerId}:charge:${key}` (DECISOES 29) — escopada
+  /// por produtor+endpoint; não é o header cru.
   idempotencyKey String    @unique
   /// Hash do payload: chave repetida com corpo diferente = conflito (409).
   requestHash    String

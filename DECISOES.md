@@ -472,6 +472,121 @@ como tal** (`whsec_*_ficticio_nada_real`) — nenhum segredo real no repo.
 
 ---
 
+## 24. `Idempotency-Key` e `X-Producer-Slug` obrigatórios no `POST /charges`
+
+**Decisão:** o header `Idempotency-Key` é **obrigatório** (400 sem ele) e o
+produtor vem no header `X-Producer-Slug` (404 se o slug não existir).
+
+**Por quê:** sem chave não existe retry seguro — a E1Q3 é o coração do
+fluxo ("clicou 2x nunca vira cobrança dupla") e uma chave opcional deixaria
+o cliente sem garantia sem perceber. O slug identifica **quem** cria a
+cobrança (a tabela `Charge` tem FK obrigatória para `Producer`); no simulador
+não há login, então o header é o substituto honesto de um token.
+
+**Consequência:** quem chama a API precisa dos dois headers em todo POST;
+os testes de contrato cobrem os 400/404.
+
+---
+
+## 25. Criação responde 201; replay de idempotência responde 200
+
+**Decisão:** cobrança nova → **201**; mesma chave + mesmo payload → **200**
+com o corpo original gravado (mesmo `id`), conforme a E1Q3. Chave repetida
+com payload diferente → **409** `idempotency_conflict`; registro preso sem
+resposta → **409** `request_in_progress` com `Retry-After`.
+
+**Por quê:** 201 distingue "criou" de "devolveu o que já existia" — o
+produtor que loga status HTTP enxerga a diferença. O registro "preso" é
+defesa para o caso de o primeiro pedido morrer no meio (com a transação
+atômica da decisão 28 não deveria ocorrer).
+
+---
+
+## 26. Código Pix em formato EMV com CRC16 real (fictício)
+
+**Decisão:** o `pixCode` usa o layout EMV do Pix verdadeiro (TLVs `00`, `26`,
+`52`…`63`) com chave Pix = `id` da cobrança e **CRC16-CCITT-FALSE** calculado
+sobre o payload inclusive do tag `63`. Pix expira em **30 minutos**
+(`expiresAt`), cartão não expira.
+
+**Por quê:** Um código com estrutura
+real e checksum conferível (`crc16("123456789") = 29B1`, vetor de referência
+no teste) é melhor que uma string arbitrária, e continua 100% fictício:
+não dá para pagar nada com ele. Cartão não tem prazo de pagamento (aprovação
+é na hora), então sem `expiresAt`.
+
+**Consequência:** o `EXPIRADO` só se aplica a Pix; quem dispara a expiração
+(filtro periódico) entra nas fases do saldo/consulta.
+
+---
+
+## 27. Shape de erro único: `{ error: { code, message, details? } }`
+
+**Decisão:** toda resposta de erro do gateway segue
+`{ error: { code, message, details? } }` (`details` só na validação, com
+campo e mensagem por item). Substitui o `{ error: "not_found" }` antigo.
+
+**Por quê:** um contrato único de erro permite tratar por `code` no cliente
+e no teste, sem parsing de mensagem. Nenhum erro vaza stack/SQL — 500
+genérico com log só no servidor (regra de segurança).
+
+---
+
+## 28. Idempotência atômica: cobrança + registro + linha do tempo numa transação
+
+**Decisão:** `POST /charges` grava `Charge` + `IdempotencyRecord` +
+`TimelineEvent` numa **única transação**; a resposta original já é montada
+antes (o `id` é gerado no gateway), então o registro nasce completo.
+
+**Por quê:** dois inserts separados criariam janela visível (cobrança sem
+registro de idempotência = retry duplicava). Com transação, o estado
+"processando" é observável só se o processo morrer no meio — e o caminho
+`request_in_progress` existe justamente para esse caso, testado com o
+registro plantado manualmente. Em corrida real (duas requisições iguais), o
+`UNIQUE` da chave decide: o perdedor lê a resposta do vencedor e devolve
+replay.
+
+---
+
+## 29. Chave de idempotência escopada por produtor e endpoint
+
+**Decisão:** a chave gravada no banco é a **efetiva**
+`${producerId}:${entityType}:${key}` (função `effectiveIdempotencyKey`), não a
+chave crua do header. O `GET /charges/:id` também exige `X-Producer-Slug` e
+só devolve cobrança do próprio produtor (id de outro produtor → 404, sem
+revelar que existe).
+
+**Por quê:** revisão da Fase 3 encontrou (e reproduziu) replay cruzando
+produtores — mesma chave vinda de outro produtor devolvia a cobrança **e o
+PII do comprador** de terceiro (regra 17: chave nunca colide entre tenants).
+Escopar por `entityType` já prepara a Fase 5, que reusará a mesma tabela de
+idempotência para saques. O ownership no GET fecha o mesmo buraco na
+consulta.
+
+**Consequência:** sem migração (a chave efetiva cabe no `@id`/`@unique`
+existentes); quem chama a API continua vendo a chave crua no header — a
+composição é interna.
+
+---
+
+## 30. Teto de `amount`: R$ 1.000.000,00 (100.000.000 centavos)
+
+**Decisão:** `amount` aceita inteiro de 1 a `100_000_000` centavos
+(`MAX_AMOUNT_CENTS`), validado com `Number.isSafeInteger`.
+
+**Por quê:** revisão da Fase 3 mostrou que `Number.isInteger` sozinho deixa
+passar `10^16`, que estoura o `INTEGER` do SQLite e virava **500** em vez de
+400 — e `9×10^15` passava reto (Pix de R$ 90 trilhões). O teto de R$ 1 milhão
+é uma regra de negócio fictícia razoável para produto digital no simulador;
+em produção seria configurável por produto/produtor.
+
+**Consequência:** acima do teto → 400 `validation_error` com `details` (não
+é erro do gateway). Pendência conhecida: o caminho do **500 genérico**
+(`app.ts`, defesa final) segue sem teste automatizado — verificação manual
+na revisão; o ramo é trivial.
+
+---
+
 ## Registro de mudanças
 
 | Data | Fase | Mudança |
@@ -482,6 +597,9 @@ como tal** (`whsec_*_ficticio_nada_real`) — nenhum segredo real no repo.
 | 2026-12-02 | Fase 1 | Documento criado antes do código (15 respostas) |
 | 2026-12-02 | Fase 1 | Review: unificado modelo de saldo (reserva só no disponível); `PENDENTE`/`EXPIRADO` → `PAGO` com confirmação tardia (fecha Caso A); webhook pós-commit; matriz de `FALHOU` completa; estados do saque enumerados; Casos A/B/C com mecanismo de reprodução declarado |
 | 2026-12-03 | Fase 2 | Decisões 21–23: Prisma 7 (adapter + `prisma.config.ts`), `String` no lugar de `enum`/`Json` (restrição do SQLite), seed idempotente com os produtores dos casos |
+| 2026-12-03 | Fase 2 | Fase 1 e 2 commitadas (6 commits, `7308f82`…`90f6422`); push pendente de permissão WRITE |
+| 2026-12-03 | Fase 3 | Decisões 24–28: headers obrigatórios, 201/200/409 por idempotência, Pix EMV com CRC16, shape de erro único, transação atômica |
+| 2026-12-03 | Fase 3 | Review BLOCK corrigido (13 achados): decisão 29 — chave de idempotência escopada por produtor+endpoint e ownership no GET; teto de amount, 413 do body-parser, aresta fora da spec removida, hash do corpo cru |
 
 > [!note]
 > Toda fase nova acrescenta suas decisões aqui — inclusive as que mudaram
