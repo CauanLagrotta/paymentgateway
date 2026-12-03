@@ -1,9 +1,11 @@
 import { Router, type Request, type Response } from "express";
 import type { PrismaClient } from "@prisma/client";
-import { createCharge, getCharge, type CreateChargeResult, type FieldError } from "./charges.service.js";
+import type { ProviderClient } from "../provider/provider-client.js";
+import { checkCharge, createCharge, getCharge, type CreateChargeResult, type FieldError } from "./charges.service.js";
 
 interface ChargeDeps {
     prisma: PrismaClient;
+    provider: ProviderClient;
 }
 
 function errorBody(code: string, message: string, details?: FieldError[]) {
@@ -69,6 +71,23 @@ export function chargesRouter(deps: ChargeDeps): Router {
             return;
         }
         res.json(charge);
+    });
+
+    // Consulta sob demanda ao provedor (timeout, Caso A/B, tela de suporte).
+    router.post("/:id/check", async (req: Request, res: Response) => {
+        const slug = req.get("X-Producer-Slug") ?? "";
+        const producer = await deps.prisma.producer.findUnique({ where: { slug } });
+        if (!producer) {
+            res.status(404).json(errorBody("producer_not_found", "X-Producer-Slug não encontrado"));
+            return;
+        }
+        const rawId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+        const result = await checkCharge(deps, rawId ?? "", producer.id);
+        if (result.kind === "not_found" || !result.view) {
+            res.status(404).json(errorBody("charge_not_found", "cobrança não encontrada"));
+            return;
+        }
+        res.json({ charge: result.view, providerStatus: result.providerStatus, changed: result.changed });
     });
 
     return router;

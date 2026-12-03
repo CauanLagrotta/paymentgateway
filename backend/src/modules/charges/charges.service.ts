@@ -1,11 +1,26 @@
 import type { PrismaClient } from "@prisma/client";
 import { randomUUID } from "node:crypto";
+import type { ChargeStatus } from "../../domain/charge-states.js";
 import { buildPixCode } from "../../domain/pix-code.js";
 import { sha256Hex, stableStringify } from "../../lib/hash.js";
+import { isUniqueViolation } from "../../lib/prisma-errors.js";
+import type { PaymentLookup, ProviderClient, RegisterResult } from "../provider/provider-client.js";
+import { applyChargeTransition, expireChargeIfDue, recordTimelineEvent } from "./transitions.js";
 
-/** Janela de pagamento do Pix fictício: depois disso a cobrança expira. */
-const PIX_EXPIRES_IN_MS = 30 * 60 * 1000;
+const DEFAULT_PIX_EXPIRES_IN_MS = 30 * 60 * 1000;
 const CHARGE_ID_PREFIX = "ch_";
+
+/**
+ * Janela de pagamento do Pix (DECISOES 34): `PIX_EXPIRES_MINUTES` em minutos,
+ * default 30 — `0` faz a cobrança nascer vencida (útil para reproduzir o
+ * Caso A sem esperar). Lido por chamada para permitir ajuste sem reiniciar.
+ */
+function pixExpiresInMs(): number {
+    const raw = process.env.PIX_EXPIRES_MINUTES;
+    // String vazia não pode virar 0 (Number("") === 0 = toda Pix nasce vencida).
+    const minutes = raw === undefined || raw.trim() === "" ? 30 : Number(raw);
+    return Number.isFinite(minutes) && minutes >= 0 ? minutes * 60_000 : DEFAULT_PIX_EXPIRES_IN_MS;
+}
 
 export interface CreateChargeInput {
     amount: number;
@@ -146,10 +161,6 @@ function toChargeView(charge: {
     };
 }
 
-function isUniqueViolation(error: unknown): boolean {
-    return typeof error === "object" && error !== null && "code" in error && error.code === "P2002";
-}
-
 /** Resolve uma Idempotency-Key já existente: replay, conflito ou presa em processamento. */
 function resolveExistingRecord(
     record: { requestHash: string; responseBody: string },
@@ -168,6 +179,7 @@ function resolveExistingRecord(
 
 interface ChargeDeps {
     prisma: PrismaClient;
+    provider: ProviderClient;
 }
 
 interface CreateChargeParams {
@@ -181,21 +193,76 @@ interface NewChargeContext {
     producerId: string;
     requestHash: string;
     value: CreateChargeInput;
+    chargeId: string;
+    now: Date;
+    expiresAt: Date | null;
+    birth: BirthState;
+}
+
+/** Estado de nascimento da cobrança, decidido pela resposta do provedor (DECISOES 31). */
+interface BirthState {
+    status: string;
+    providerRef: string | null;
+    paidAt: Date | null;
+    failureReason: string | null;
+    event: { type: string; message: string; data: Record<string, unknown> } | null;
+}
+
+function birthStateFrom(registration: RegisterResult, chargeId: string, now: Date): BirthState {
+    if (registration.kind === "unavailable") {
+        // Timeout/5xx/erro de conexão = "não sei", não "deu errado" (E2Q2).
+        return {
+            status: "AGUARDANDO_RESPOSTA",
+            providerRef: null,
+            paidAt: null,
+            failureReason: null,
+            event: {
+                type: "charge.provider_unavailable",
+                message: `registro no provedor sem resposta: ${registration.reason}`,
+                data: { reason: registration.reason },
+            },
+        };
+    }
+    if (registration.kind === "pending") {
+        // Pix nasce pendente: o desfecho chega depois, via callback do provedor.
+        return { status: "PENDENTE", providerRef: chargeId, paidAt: null, failureReason: null, event: null };
+    }
+    if (registration.status === "approved") {
+        return {
+            status: "PAGO",
+            providerRef: chargeId,
+            paidAt: now,
+            failureReason: null,
+            event: {
+                type: "charge.status_changed",
+                message: "PENDENTE → PAGO: aprovado pelo provedor no registro",
+                data: { from: "PENDENTE", to: "PAGO", reason: "provider_approved" },
+            },
+        };
+    }
+    return {
+        status: "RECUSADO",
+        providerRef: chargeId,
+        paidAt: null,
+        failureReason: "recusado pelo provedor",
+        event: {
+            type: "charge.status_changed",
+            message: "PENDENTE → RECUSADO: recusado pelo provedor no registro",
+            data: { from: "PENDENTE", to: "RECUSADO", reason: "provider_rejected" },
+        },
+    };
 }
 
 async function persistNewCharge(deps: ChargeDeps, ctx: NewChargeContext): Promise<CreateChargeResult> {
-    const { key, producerId, requestHash, value } = ctx;
-    const chargeId = newChargeId();
-    const now = new Date();
-    const expiresAt = value.method === "pix" ? new Date(now.getTime() + PIX_EXPIRES_IN_MS) : null;
+    const { key, producerId, requestHash, value, chargeId, now, expiresAt, birth } = ctx;
     const view: ChargeView = {
         id: chargeId,
-        status: "PENDENTE",
+        status: birth.status,
         amount: value.amount,
         method: value.method,
         buyer: { name: value.buyerName, email: value.buyerEmail },
         pixCode: value.method === "pix" ? buildPixCode(chargeId, value.amount) : null,
-        providerRef: null,
+        providerRef: birth.providerRef,
         createdAt: now.toISOString(),
         expiresAt: expiresAt ? expiresAt.toISOString() : null,
     };
@@ -203,6 +270,7 @@ async function persistNewCharge(deps: ChargeDeps, ctx: NewChargeContext): Promis
     try {
         // Atômico: cobrança + resposta da idempotência + linha do tempo nascem
         // juntos — não existe janela em que outra requisição veja metade.
+        // Quem perde a corrida da chave aborta aqui (UNIQUE) e faz replay.
         await deps.prisma.$transaction([
             deps.prisma.charge.create({
                 data: {
@@ -210,10 +278,13 @@ async function persistNewCharge(deps: ChargeDeps, ctx: NewChargeContext): Promis
                     producerId,
                     amountCents: value.amount,
                     method: value.method,
-                    status: "PENDENTE",
+                    status: birth.status,
                     buyerName: value.buyerName,
                     buyerEmail: value.buyerEmail,
                     pixCode: view.pixCode,
+                    providerRef: birth.providerRef,
+                    paidAt: birth.paidAt,
+                    failureReason: birth.failureReason,
                     idempotencyKey: key,
                     requestHash,
                     expiresAt,
@@ -235,9 +306,22 @@ async function persistNewCharge(deps: ChargeDeps, ctx: NewChargeContext): Promis
                     entityId: chargeId,
                     type: "charge.created",
                     message: `Cobrança criada: ${value.method} de ${value.amount} centavos`,
-                    data: JSON.stringify({ amount: value.amount, method: value.method, status: "PENDENTE" }),
+                    data: JSON.stringify({ amount: value.amount, method: value.method, status: birth.status }),
                 },
             }),
+            ...(birth.event
+                ? [
+                      deps.prisma.timelineEvent.create({
+                          data: {
+                              entityType: "charge",
+                              entityId: chargeId,
+                              type: birth.event.type,
+                              message: birth.event.message,
+                              data: JSON.stringify(birth.event.data),
+                          },
+                      }),
+                  ]
+                : []),
         ]);
     } catch (error) {
         // Corrida: outra requisição com a mesma chave gravou primeiro — o
@@ -280,19 +364,126 @@ export async function createCharge(deps: ChargeDeps, params: CreateChargeParams)
         return resolveExistingRecord(existing, requestHash);
     }
 
+    // Registra no provedor ANTES de persistir (DECISOES 31): a resposta decide
+    // o estado de nascimento e cabe numa transação só. Idempotência já checada
+    // acima — provedor não é chamado em replay/conflito.
+    const chargeId = newChargeId();
+    const now = new Date();
+    const value = validated.value;
+    const expiresAt = value.method === "pix" ? new Date(now.getTime() + pixExpiresInMs()) : null;
+    const registration = await deps.provider.registerPayment({
+        chargeId,
+        amount: value.amount,
+        method: value.method,
+    });
+
     return persistNewCharge(deps, {
         key: effectiveKey,
         producerId: producer.id,
         requestHash,
-        value: validated.value,
+        value,
+        chargeId,
+        now,
+        expiresAt,
+        birth: birthStateFrom(registration, chargeId, now),
     });
 }
 
 export async function getCharge(deps: ChargeDeps, id: string, producerId: string): Promise<ChargeView | null> {
-    const charge = await deps.prisma.charge.findUnique({ where: { id } });
+    let charge = await deps.prisma.charge.findUnique({ where: { id } });
     // Ownership: devolver null para id de outro produtor não revela que existe.
     if (!charge || charge.producerId !== producerId) {
         return null;
     }
-    return toChargeView(charge);
+    if (await expireChargeIfDue(deps.prisma, charge)) {
+        charge = await deps.prisma.charge.findUnique({ where: { id } });
+    }
+    return charge ? toChargeView(charge) : null;
+}
+
+export interface CheckChargeResult {
+    kind: "not_found" | "checked";
+    view: ChargeView | null;
+    providerStatus: PaymentLookup | null;
+    changed: boolean;
+}
+
+/** Aplica o resultado da consulta ao provedor (guard: transição proibida = no-op). */
+async function applyProviderLookup(
+    prisma: PrismaClient,
+    charge: { id: string; status: string },
+    lookup: PaymentLookup
+): Promise<boolean> {
+    if (lookup === "unreachable") {
+        // Transporte caiu no meio da consulta: segue "não sei" (E2Q2) — mantém
+        // o status e registra a tentativa como prova para a tela de suporte.
+        await recordTimelineEvent(prisma, {
+            entityId: charge.id,
+            type: "charge.provider_unreachable",
+            message: "consulta ao provedor: sem resposta (timeout/erro de transporte)",
+            data: { status: charge.status },
+        });
+        return false;
+    }
+    if (lookup === "approved" || lookup === "rejected") {
+        const target: ChargeStatus = lookup === "approved" ? "PAGO" : "RECUSADO";
+        const reason = lookup === "approved" ? "consulta ao provedor: aprovado" : "consulta ao provedor: recusado";
+        // Transação interativa: status + evento na mesma atomicidade.
+        return prisma.$transaction((tx) =>
+            applyChargeTransition(tx, charge, target, { reason, data: { source: "provider_check" } })
+        );
+    }
+    if (lookup === "unknown" && charge.status === "AGUARDANDO_RESPOSTA") {
+        // O provedor não tem a transação — nem para confirmar nem para recusar.
+        return prisma.$transaction((tx) =>
+            applyChargeTransition(tx, charge, "FALHOU", {
+                reason: "sem registro no provedor",
+                data: { source: "provider_check" },
+            })
+        );
+    }
+    if (lookup === "unknown") {
+        await recordTimelineEvent(prisma, {
+            entityId: charge.id,
+            type: "charge.provider_unknown",
+            message: "consulta ao provedor: nenhuma transação encontrada",
+            data: { status: charge.status },
+        });
+        return false;
+    }
+    // Pendente: a cobrança continua aberta, mas a consulta fica registrada
+    // (sem isso a tela de suporte não enxerga o resultado enquanto pendurar).
+    await recordTimelineEvent(prisma, {
+        entityId: charge.id,
+        type: "charge.provider_pending",
+        message: "consulta ao provedor: pagamento segue pendente",
+        data: { status: charge.status },
+    });
+    return false;
+}
+
+/**
+ * Consulta o provedor sob demanda (tela de suporte / recuperação de timeout)
+ * e fecha a cobrança com o desfecho encontrado (E2Q2).
+ */
+export async function checkCharge(deps: ChargeDeps, id: string, producerId: string): Promise<CheckChargeResult> {
+    let charge = await deps.prisma.charge.findUnique({ where: { id } });
+    if (!charge || charge.producerId !== producerId) {
+        return { kind: "not_found", view: null, providerStatus: null, changed: false };
+    }
+    if (await expireChargeIfDue(deps.prisma, charge)) {
+        charge = await deps.prisma.charge.findUnique({ where: { id } });
+        if (!charge) {
+            return { kind: "not_found", view: null, providerStatus: null, changed: false };
+        }
+    }
+
+    const lookup = await deps.provider.getPayment(id);
+    const changed = await applyProviderLookup(deps.prisma, charge, lookup);
+
+    const fresh = await deps.prisma.charge.findUnique({ where: { id } });
+    if (!fresh) {
+        return { kind: "not_found", view: null, providerStatus: lookup, changed };
+    }
+    return { kind: "checked", view: toChargeView(fresh), providerStatus: lookup, changed };
 }
