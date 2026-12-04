@@ -436,4 +436,60 @@ describe("Etapa 3 — webhook ao produtor", () => {
         expect(foreign.status).toBe(404);
         expect(missing.status).toBe(404);
     });
+
+    it("should keep the timeline readable when an event row is corrupted", async () => {
+        const chargeId = await cardCharge();
+        await db.prisma.timelineEvent.create({
+            data: {
+                entityType: "charge",
+                entityId: chargeId,
+                type: "charge.custom",
+                message: "linha corrompida",
+                data: "{nao-e-json",
+            },
+        });
+
+        const timeline = await request(app).get(`/charges/${chargeId}/timeline`).set("X-Producer-Slug", "loja-ana");
+
+        // Uma linha com JSON quebrado vira data: null — o resto continua 200.
+        expect(timeline.status).toBe(200);
+        const corrupted = timeline.body.timeline.find((event: { type: string }) => event.type === "charge.custom");
+        expect(corrupted.data).toBeNull();
+        const types = timeline.body.timeline.map((event: { type: string }) => event.type);
+        expect(types).toContain("charge.created");
+    });
+
+    it("should break timeline ties deterministically by id", async () => {
+        const chargeId = await cardCharge();
+        const sameInstant = new Date("2026-12-04T12:00:00.000Z");
+        // Inserido na ordem z → a; com mesmo createdAt o SQLite não garante
+        // ordem — o tie-break por id deve devolver a → z.
+        await db.prisma.timelineEvent.createMany({
+            data: [
+                {
+                    id: "ctie_z",
+                    entityType: "charge",
+                    entityId: chargeId,
+                    type: "z.event",
+                    message: "z",
+                    createdAt: sameInstant,
+                },
+                {
+                    id: "ctie_a",
+                    entityType: "charge",
+                    entityId: chargeId,
+                    type: "a.event",
+                    message: "a",
+                    createdAt: sameInstant,
+                },
+            ],
+        });
+
+        const timeline = await request(app).get(`/charges/${chargeId}/timeline`).set("X-Producer-Slug", "loja-ana");
+
+        expect(timeline.status).toBe(200);
+        const types = timeline.body.timeline.map((event: { type: string }) => event.type);
+        expect(types.indexOf("a.event")).toBeGreaterThanOrEqual(0);
+        expect(types.indexOf("a.event")).toBeLessThan(types.indexOf("z.event"));
+    });
 });
