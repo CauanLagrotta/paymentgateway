@@ -697,6 +697,113 @@ transação permitia estado final com `paidAt` em cobrança `RECUSADO`.
 
 ---
 
+## 37. `attempt` é injetado no envio, não gravado no payload
+
+O corpo gravado em `WebhookDelivery.payload` **não** contém `attempt` — ele
+muda a cada tentativa. O dispatcher monta `{...payload, attempt: N}` na hora do
+envio e assina **esse** corpo exato. Assinar o gravado faria o produtor
+recomputar sobre bytes diferentes e recusar toda tentativa > 1.
+
+**Por quê:** Etapa 3 Q1 pede `attempt` no corpo; a assinatura tem que cobrir o
+que foi enviado, byte a byte.
+
+## 38. Evento de webhook nasce na MESMA transição da cobrança
+
+`enqueueChargeWebhook` roda dentro da transação de `applyChargeTransition` (e a
+criação `PAGO`/`RECUSADO` enfileira no mesmo `$transaction` do INSERT). Status e
+delivery nunca nascem separados — não existe cobrança `PAGO` sem aviso na fila,
+nem aviso órfão de estado que não aconteceu.
+
+**Por quê:** atomicidade estado+evento; o envio em si é depois, pelo
+dispatcher (persistência primeiro, motor depois).
+
+## 39. Classificação de resposta e ciclo de 3 tentativas (T0, +30 s, +150 s)
+
+| Resposta | Classificação | Efeito |
+|---|---|---|
+| 2xx | `success` | `ENTREGUE` |
+| 3xx | **permanente** | `FALHOU` na 1ª — redirect **não é seguido** (mudaria de host; Caso C) |
+| 4xx | permanente | `FALHOU` na 1ª (URL/credencial errados: repetir não resolve) |
+| 5xx | retryable | tentativa 2 após 30 s, 3 após +150 s, depois `FALHOU` |
+| timeout / conexão | retryable | idem — `AbortError`/`TimeoutError` viram `timeout`, resto `connection_error` |
+
+Cada tentativa grava `WebhookAttempt` (status, erro, duração) + evento na linha
+do tempo; ao desistir, evento `webhook.failed`. `POST /webhooks/:id/resend`
+(fila morta, com ownership) volta a `PENDENTE` **reiniciando o ciclo** com
+`attemptNumber` crescente — histórico preservado. Env `WEBHOOK_RETRY_DELAYS_MS`
+(`"30000,150000"`) encurta o ciclo nos testes.
+
+**Por quê:** Etapa 3 Q2 — "só `2xx` conta", "sem retry infinito", log de cada
+tentativa e reenvio sob demanda na tela de suporte.
+
+## 40. Receptor verifica HMAC por conta própria (assinatura independente)
+
+`webhook-receiver/src/verify.ts` reimplementa HMAC-SHA256 + janela de 5 min +
+`timingSafeEqual` em vez de importar o código do gateway — é o que um produtor
+real faria na integração, e evita import cruzado entre workspaces. Aceita
+qualquer um dos segredos configurados (`WEBHOOK_SECRETS`, default: os 3 do
+seed).
+
+## 41. Seed aponta os produtores para o receptor local
+
+`webhookUrl` dos 3 produtores → `http://localhost:4002/webhook` (o `upsert`
+atualiza bancos já populados). URLs `*.example` não resolvem e a 1ª tentativa
+dava `fetch failed` no smoke — o simulador tem que **entregar de verdade**.
+
+## 42. Receptor: modos de falha respondem sem gravar; `slow` grava e atrasa
+
+Ordem no handler: valida timestamp → valida assinatura → parse → **modos de
+falha** (`offline` derruba o socket, `redirect` 301, `error500` 500 — nenhum
+persiste: o produtor caiu antes de processar, o retry reprocessa) → **persiste
+com dedup** → ack. No modo `slow` o evento é gravado na hora e a resposta é
+segurada (`WEBHOOK_SLOW_MS`, default 11 s > timeout de 10 s do gateway): o
+gateway aborta, retenta e recebe `200 {duplicate}` — dedup na prática. Modos
+via `POST /control`; painel em `/` lista eventos recebidos.
+
+## 43. Rotas novas da Fase 5
+
+- `GET /charges/:id/webhooks` — deliveries + `attemptLogs` da cobrança
+  (ownership, 404 para outro produtor): a tela de suporte lê daqui.
+- `POST /webhooks/:id/resend` — reenvio de fila morta (404 sem slug/estranho,
+  409 se não estiver `FALHOU`).
+
+## 44. Env vars da Fase 5 (todas opcionais)
+
+`WEBHOOK_RETRY_DELAYS_MS` (esperas do ciclo), `WEBHOOK_TIMEOUT_MS` (10000),
+`WEBHOOK_POLL_MS` (tick de 1 s), `WEBHOOK_SECRETS` e `WEBHOOK_SLOW_MS` no
+receptor. Documentadas em `.env.example` dos dois pacotes.
+
+## 45. Correções do review da Fase 5 (BLOCK → 3 MEDIUM + 4 LOW)
+
+- **Claim atômico no envio:** `sendDelivery` incrementa `attempts` +
+  `cycleAttempts` via `updateMany` guardado (`status PENDENTE` + valores
+  lidos); quem não ganha o claim não envia. Sem isso, poll de 1 s × timeout de
+  10 s deixava dois ticks lerem a mesma delivery → envio duplicado e
+  `Unique constraint (deliveryId, attemptNumber)` estourando no log.
+  `processDue` ainda tem flag de reentrância para o tick não sobrepor.
+- **Ciclo reiniciável:** coluna nova `cycleAttempts` (migração
+  `20261204210000`, tabela recriada com a ordem correta — SQLite não reposiciona
+  coluna). `attempts` é o contador global (histórico/log); `cycleAttempts` é o
+  ciclo do `nextState` e o `attempt` do corpo — **zera no resend**, então a
+  sequência pós-reenvio é T0, +30 s, +150 s de verdade (antes, o módulo do
+  contador global fazia a morte na 1ª virar T0, +150 s e a morte na 2ª virar
+  desiste-direto).
+- **XSS no painel do receptor:** `esc()` nos campos do evento antes do
+  `innerHTML` (mesma classe do painel do provedor corrigido na Fase 4).
+- Promessa do modo `slow` virou `await` (sem `.then` flutuante); `eventId` da
+  timeline `webhook.failed` agora é o `eventId` do evento (não o id da
+  delivery); `verifyAgainstAnySecret` morto removido; `cycleAttempts` exposto
+  nas views `GET /charges/:id/webhooks` e `POST /webhooks/:id/resend`.
+- **Re-review (APPROVE) fechou 2 LOWs:** `verifyWebhookSignature`/
+  `isValidTimestamp` (usados só pelo teste) também saíram do gateway — ele
+  só **emite** assinatura; a verificação é do produtor e mora no
+  `webhook-receiver/src/verify.ts` com implementação independente (decisão 40),
+  e o roundtrip forte (assinador ↔ verificador de código diferente) é o teste
+  do receptor. O teste do gateway passou a provar o formato: HMAC-SHA256 hex
+  recalculável com `createHmac`.
+
+---
+
 ## Registro de mudanças
 
 | Data | Fase | Mudança |
@@ -713,6 +820,8 @@ transação permitia estado final com `paidAt` em cobrança `RECUSADO`.
 | 2026-12-03 | Fase 4 | Decisões 31–35: registro no provedor antes do INSERT (estado de nascimento), timeout → `AGUARDANDO_RESPOSTA` + `check`, callback dedupado por `event_id` na mesma transação, expiração sob demanda com `PIX_EXPIRES_MINUTES`, replay = resposta original |
 | 2026-12-03 | Fase 4 | Review BLOCK corrigido (8 achados): decisão 36 — `unreachable` ≠ `unknown` no `check`, CAS nas transições, XSS no painel do provedor (formato `ch_` + escape), `PIX_EXPIRES_MINUTES` vazio, eventos de evidência, docs |
 | 2026-12-03 | Fase 4 | Re-review APPROVE; 3 LOWs cosméticos corrigidos: `safeId` no painel (contexto `onclick`), `from` da timeline relido dentro da transação, comentário do grafo atualizado |
+| 2026-12-03 | Fase 5 | Decisões 37–44: `attempt` injetado no envio, evento na mesma transação da transição, ciclo 3 tentativas (3xx/4xx = permanente), verificação HMAC independente no receptor, seed p/ receptor local, modos de falha sem gravação + `slow` com dedup no retry, rotas `/charges/:id/webhooks` e `/webhooks/:id/resend` |
+| 2026-12-04 | Fase 5 | Review BLOCK corrigido (3 MEDIUM + 4 LOW): decisão 45 — claim atômico no envio, `cycleAttempts` (migração nova) p/ reiniciar o ciclo no resend, escape no painel do receptor, `await` no `slow`, `eventId` na timeline, código morto removido |
 
 > [!note]
 > Toda fase nova acrescenta suas decisões aqui — inclusive as que mudaram

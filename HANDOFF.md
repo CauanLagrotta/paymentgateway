@@ -2,14 +2,15 @@
 
 > [!tip] TL;DR
 > Simulador de gateway AmploPay (teste técnico) em `/home/c2000/projects/paymentgateway`,
-> branch `cauan-lagrotta`. **Fases 0–3 commitadas**; **Fase 4 (Etapa 2 — pagamento
-> e provedor) implementada — `/review` APPROVE** (8 achados + 3 LOWs corrigidos;
-> 81 testes verdes). Branch **pushada no fork** `CauanLagrotta/paymentgateway` (sem PR).
-> Próximo passo exato: plano `/smart-commit` → **esperar OK do usuário** →
-> commitar + push no fork → Fase 5 (Etapa 3 — webhook).
+> branch `cauan-lagrotta`. **Fases 0–4 commitadas e pushadas no fork**
+> (`c795e97`…`7743260` na Fase 4). **Fase 5 (Etapa 3 — webhook) revisada —
+> `/review` APPROVE** (110 testes verdes). Branch **pushada no fork**
+> `CauanLagrotta/paymentgateway` (**sem PR** — abrir só ao final dos itens mínimos).
+> Próximo passo exato: **plano `/smart-commit` → OK do usuário → commits +
+> push**. Depois: Fase 6 (tela de suporte).
 > **Nunca commitar/push sem permissão explícita do usuário.**
 
-Atualizado em: 2026-12-03 (Fase 4 aprovada no `/review`).
+Atualizado em: 2026-12-04 (Fase 5 aprovada no re-review).
 
 ---
 
@@ -55,8 +56,8 @@ para **todas** as fases:
 | **1** | `ESPECIFICACAO.md` — 15 respostas antes do código | ✅ concluída + review feito (2 HIGH corrigidos) | ✅ commitada (`7308f82`) com a Fase 2 |
 | **2** | Prisma + SQLite: schema (9 modelos), migração `init`, adapter `better-sqlite3` + `prisma.config.ts`, seed idempotente, `db:init`, 8 testes de constraints | ✅ concluída; `/review` WARNING corrigido; **commits `cb6e6e4`…`b015747`** | ✅ commitada |
 | **3** | Etapa 1 do enunciado — **Cobrança** (`POST /charges`, `Idempotency-Key`, estados, Pix EMV) | ✅ `/review` BLOCK (1 HIGH) corrigido → **APPROVE** no re-review; 27 testes novos, **37/37** | ✅ commitada (`e82457f`…`75d6d13`) |
-| **4** | Etapa 2 — **Pagamento e provedor** (registro no provedor, callbacks/dedup, `check`, painel) | ✅ **`/review` APPROVE** — 8 achados + 3 LOWs corrigidos; 62 backend + 16 provedor verdes; smoke HIGH e dev vivo ok | ⛔ aguardando plano `/smart-commit` + OK do usuário |
-| **5** | Etapa 3 — **Aviso ao produtor** (webhook assinado HMAC, 3 tentativas, fila morta) | ⬜ pendente | — |
+| **4** | Etapa 2 — **Pagamento e provedor** (registro no provedor, callbacks/dedup, `check`, painel) | ✅ **`/review` APPROVE** — 8 achados + 3 LOWs corrigidos; 81 testes verdes; smoke HIGH e dev vivo ok | ✅ commitada (`c795e97`…`7743260`) e pushada no fork |
+| **5** | Etapa 3 — **Webhook ao produtor** (HMAC, 3 tentativas, fila morta + resend, receptor `:4002`) | ✅ `/review` BLOCK → 3 MEDIUM + 4 LOW corrigidos → **re-review APPROVE** (decisão 45); 110 testes verdes; smoke real ok | ⛔ aguardando plano `/smart-commit` + OK do usuário |
 | **6** | **Tela de suporte** (linha do tempo: eventos, tentativas, lançamentos) | ⬜ pendente | — |
 | **7** | **Frontend** (fluxo no Vite :5173) | ⬜ pendente | — |
 | **8** | **Casos A e C** (`casos/caso-a.md`, `caso-c.md` + reprodução no simulador) | ⬜ pendente | — |
@@ -84,25 +85,46 @@ para **todas** as fases:
 
 ## 3. Próximo passo (passo exato)
 
-1. **Fase 4 revisada — APPROVE** (re-review P4F + 3 LOWs cosméticos corrigidos
-   depois). Próximo: apresentar plano `/smart-commit` e **esperar OK do usuário**
-   para commitar.
-   Arquivos da Fase 4:
-   - `backend/src/modules/provider/provider-client.ts` (env lazy, `unreachable`),
-   - `backend/src/modules/charges/{charges.service,charges.routes,transitions,callbacks.service,callbacks.routes}.ts`,
-   - `backend/src/domain/charge-states.ts` (`originsFor` p/ guard de CAS),
-   - `backend/src/lib/prisma-errors.ts` (P2002 compartilhado),
-   - `backend/src/app.ts` (injeta `provider` + monta `/provider-callbacks`),
-   - `backend/test/{payments.test.ts,charges.test.ts,helpers/fake-provider.ts}`,
-   - `provider/src/{app.ts,store.ts}`, `provider/test/*`, `provider/tsconfig.json`,
-   - `backend/.env.example`, `DECISOES.md` (31–36), `HANDOFF.md`.
-2. Com permissão: commits na `cauan-lagrotta` (padrão fitcultural) e
-   `git push fork cauan-lagrotta` (push na base continua READ-only — ver
-   bloqueios). **PR continua não aberto** (ordem do usuário).
-3. Iniciar a **Fase 5** (Etapa 3 — webhook assinado HMAC, 3 tentativas,
-   fila morta + receptor no `:4002`).
-4. Ao final de cada fase: atualizar `DECISOES.md`, a tabela deste arquivo e
+1. **Fase 5 revisada — APPROVE** (re-review P4F do BLOCK: claim atômico,
+   `cycleAttempts` com migração nova, escape no painel, e os LOWs de código
+   morto/HANDOFF fechados). Próximo: apresentar o plano `/smart-commit` e
+   **esperar OK do usuário** para commitar.
+   Arquivos da Fase 5:
+   - `backend/src/lib/webhook-signature.ts` (HMAC — só emissão),
+   - `backend/src/modules/webhooks/{events,dispatcher,webhooks.routes}.ts`,
+   - `backend/src/modules/charges/{transitions,charges.service,charges.routes}.ts`
+     (enfileira na transição + `GET /charges/:id/webhooks`),
+   - `backend/src/{app,index}.ts` (dispatcher no boot), `backend/prisma/seed.ts`
+     (URLs → `localhost:4002`),
+   - `backend/prisma/schema.prisma` + migração nova
+     `20261204210000_add_webhook_cycle_attempts/` (**untracked — não esquecer**),
+   - `backend/test/webhooks.test.ts` (19 testes),
+   - `webhook-receiver/src/{app,verify}.ts` + `test/*` + `.env.example`,
+   - `backend/.env.example`, `DECISOES.md` (37–45), `HANDOFF.md`.
+2. Workflow: `/smart-commit` → **OK do usuário** → commits +
+   `git push fork cauan-lagrotta` (push na base continua READ-only).
+   **PR continua não aberto** (ordem do usuário).
+3. Ao final de cada fase: atualizar `DECISOES.md`, a tabela deste arquivo e
    **mandar os `curl` de cada chamada nova** (regra 7 do workflow).
+4. Ao final dos itens mínimos: abrir o PR `cauan-lagrotta` → `main`
+   (`gh pr create -R amplopaydevelop/paymentgateway -B main -H CauanLagrotta:cauan-lagrotta`)
+   — só então, conforme ordem do usuário.
+
+<details>
+<summary>Plano de commits da Fase 4 (COMMITADO e pushado em 03/12 — referência)</summary>
+
+| # | Mensagem | Commits |
+|---|---|---|
+| 1 | `feat: add provider client and charge transition helpers` | `c795e97` |
+| 2 | `feat: register charge at provider before persisting it` | `2170171` |
+| 3 | `feat: apply provider callbacks with idempotent dedup` | `aa12bc2` |
+| 4 | `feat: add fake provider store and control panel` | `0abfa54` |
+| 5 | `test: cover charge payment and callback flows` | `674674c` |
+| 6 | `test: cover fake provider behaviors` | `365e76e` |
+| 7 | `chore: document phase 4 environment variables` | `e083bf9` |
+| 8 | `docs: record phase 4 decisions and handoff` | `7743260` |
+
+</details>
 
 <details>
 <summary>Plano de commits das Fases 1+2 (JÁ COMMITADO em 03/12 — referência)</summary>
@@ -137,19 +159,23 @@ para **todas** as fases:
 
 ## 5. Estado do repo (2026-12-03)
 
-- Branch `cauan-lagrotta` com **20 commits** (3 do template + 7 da Fase 0 +
+- Branch `cauan-lagrotta` com **28 commits** (3 do template + 7 da Fase 0 +
   6 das Fases 1–2 (`7308f82`…`90f6422`) + 4 da Fase 3
-  (`e82457f`…`75d6d13`)).
+  (`e82457f`…`75d6d13`) + 8 da Fase 4 (`c795e97`…`7743260`)).
 - **Remotes:** `origin` = `amplopaydevelop/paymentgateway` (base, READ);
   `fork` = `CauanLagrotta/paymentgateway` (dono, escrita). A branch
-  `cauan-lagrotta` está **pushada no fork** (até `75d6d13`) e trackea
+  `cauan-lagrotta` está **pushada no fork** (até `7743260`) e trackea
   `fork/cauan-lagrotta` — mesmo fluxo do `fitcultural`. Commits novos:
   `git push fork cauan-lagrotta`.
-- Working tree **suja com a Fase 4** (esperado, aguardando review/OK):
-  `backend/src/modules/`, `backend/src/lib/prisma-errors.ts`,
-  `backend/src/app.ts`, `backend/test/{payments,charges}.ts`,
-  `backend/test/helpers/fake-provider.ts`, `provider/src/*`,
-  `provider/test/*`, `provider/tsconfig.json`, `DECISOES.md`, `HANDOFF.md`.
+- Working tree: **suja com a Fase 5** (esperado, aguardando `/smart-commit` +
+  OK): `backend/src/lib/webhook-signature.ts`, `backend/src/modules/webhooks/`,
+  `backend/src/modules/charges/{transitions,charges.service,charges.routes}.ts`,
+  `backend/src/{app,index}.ts`, `backend/prisma/seed.ts`,
+  **`backend/prisma/schema.prisma` + migração nova
+  `20261204210000_add_webhook_cycle_attempts/`** (coluna `cycleAttempts` —
+  tabela recriada com a ordem correta), `backend/test/webhooks.test.ts`,
+  `webhook-receiver/` (`src/app.ts`, `src/verify.ts`, `test/*`, `.env.example`),
+  `backend/.env.example`, `DECISOES.md` (37–45), `HANDOFF.md`.
 - `backend/.env` e `backend/dev.db` existem localmente e estão **gitignored**
   (ok — `DATABASE_URL` só aponta caminho de arquivo, não é segredo; versão
   versionada é `.env.example`).
@@ -213,3 +239,7 @@ curl -s -o /dev/null -w "%{http_code}" localhost:5173/   # frontend
 | 2026-12-03 | Fork `CauanLagrotta/paymentgateway` criado; remote `fork` adicionado; branch `cauan-lagrotta` pushada (20 commits, `75d6d13`) — **PR ainda não aberto** (ordem do usuário) |
 | 2026-12-03 | Review Fase 4: **BLOCK** (1 HIGH + 3 MEDIUM + 4 LOW) → todos corrigidos (DECISOES 36: `unreachable` ≠ `unknown`, CAS nas transições, XSS do painel, `PIX_EXPIRES_MINUTES` vazio, eventos de evidência); 62+16 testes verdes; re-review em andamento |
 | 2026-12-03 | Re-review Fase 4: **APPROVE** (8 achados confirmados resolvidos, 81 testes); 3 LOWs finais corrigidos (escape de handler do painel com `safeId`, `from` da timeline relido na transação, comentário obsoleto do grafo) — gates re-verdes |
+| 2026-12-03 | Fase 4 **commitada** (8 commits `c795e97`…`7743260`) e **pushada no fork**; PR continua não aberto; próximo: Fase 5 (Etapa 3 — webhook) |
+| 2026-12-03 | Fase 5 **implementada** (Etapa 3 — webhook HMAC, dispatcher 3 tentativas, fila morta + resend, receptor `:4002`); 107 testes verdes; smoke real de entrega/401/dedup; aguardando `/review` |
+| 2026-12-04 | Review Fase 5: **BLOCK** (3 MEDIUM + 4 LOW) → todos corrigidos (DECISOES 45: claim atômico, `cycleAttempts` com migração nova, escape no painel, `await` no `slow`, `eventId` na timeline, código morto removido); 110 testes verdes |
+| 2026-12-04 | Re-review Fase 5: **APPROVE**; 2 LOWs fechados — `verifyWebhookSignature`/`isValidTimestamp` (só-teste) removidos do gateway (verificação mora no receptor, decisão 40) e HANDOFF corrigido (migração nova listada, contagens 110/19, DECISOES 37–45) |
