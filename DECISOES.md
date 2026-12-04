@@ -804,6 +804,49 @@ receptor. Documentadas em `.env.example` dos dois pacotes.
 
 ---
 
+## Fase 6 — tela de suporte, casos e LEIAME
+
+### 46. Roteamento mínimo por pathname, sem dependência nova
+
+O `frontend` tem 3 telas e o desafio pede simplicidade; em vez de instalar
+`react-router`, o `App.tsx` lê `window.location.pathname` e renderiza a rota
+(`/suporte` → `SupportScreen`, o resto → home). Navegação por link com
+reload completo — sem estado compartilhado entre telas. Trocar para
+`react-router` só fizesse sentido se as telas precisassem de navegação
+programática (ex.: botão "voltar" próprio), o que não é o caso.
+
+### 47. `GET /charges/:id/timeline` como endpoint próprio
+
+A tela de suporte (a mais importante da vaga) precisa da linha do tempo
+completa num fetch só: eventos de estado, tentativas de webhook e evidências,
+em ordem cronológica (`orderBy createdAt asc`). O `TimelineEvent.data` é JSON
+serializado no banco (restrição do SQLite — decisão 22); o endpoint devolve
+`data` **parseado** para a tela não re-serializar. Ownership igual às outras
+rotas de leitura: produtor só vê a própria cobrança (`X-Producer-Slug` → 404
+se não bater). A tela busca cobrança + timeline + webhooks **em paralelo**
+(`Promise.all`) — mesmo produtor, mesmo header, uma latência só.
+
+### 48. Casos reproduzidos com evidência real e IDs do ambiente local
+
+Cada arquivo em `casos/` traz os IDs efetivos da execução (cobrança, entrega,
+tentativa com status HTTP e duração) — não é transcrição do enunciado, é
+saída do simulador. **Caso A:** cobrança PIX fica `PENDENTE`, `webhooks` vazio
+e `check` grava `charge.provider_pending` (nenhum `payment.approved` nasce sem
+transição de estado). **Caso C:** receptor no modo `redirect` → 301 → entrega
+`FALHOU` na 1ª tentativa (3xx é permanente, decisão 37; o enunciado usa 3
+tentativas, a conclusão é a mesma). **Caso B:** fluxo análogo documentado com
+timeout do provedor; **Caso D:** só escrita, como manda o enunciado.
+
+### 49. LEIAME declara o uso de IA por tabela
+
+A regra do desafio é declarar onde a IA entrou e conseguir explicar na call.
+O `LEIAME.md` lista em tabela o que a IA redigiu (código, testes, docs,
+revisão) e, separado, o que **não** foi delegado (especificação, regras de
+negócio com justificativa em `DECISOES.md`, interpretação dos casos) — com
+fontes consultadas (Stripe webhooks/idempotency, Prisma, Express, MDN).
+
+---
+
 ## Registro de mudanças
 
 | Data | Fase | Mudança |
@@ -822,6 +865,7 @@ receptor. Documentadas em `.env.example` dos dois pacotes.
 | 2026-12-03 | Fase 4 | Re-review APPROVE; 3 LOWs cosméticos corrigidos: `safeId` no painel (contexto `onclick`), `from` da timeline relido dentro da transação, comentário do grafo atualizado |
 | 2026-12-03 | Fase 5 | Decisões 37–44: `attempt` injetado no envio, evento na mesma transação da transição, ciclo 3 tentativas (3xx/4xx = permanente), verificação HMAC independente no receptor, seed p/ receptor local, modos de falha sem gravação + `slow` com dedup no retry, rotas `/charges/:id/webhooks` e `/webhooks/:id/resend` |
 | 2026-12-04 | Fase 5 | Review BLOCK corrigido (3 MEDIUM + 4 LOW): decisão 45 — claim atômico no envio, `cycleAttempts` (migração nova) p/ reiniciar o ciclo no resend, escape no painel do receptor, `await` no `slow`, `eventId` na timeline, código morto removido |
+| 2026-12-04 | Fase 6 | Decisões 46–49: roteamento por pathname sem router, `GET /charges/:id/timeline` com ownership e `data` parseado, casos A–D com IDs reais da execução, `LEIAME.md` com tabela de uso de IA |
 
 > [!note]
 > Toda fase nova acrescenta suas decisões aqui — inclusive as que mudaram
