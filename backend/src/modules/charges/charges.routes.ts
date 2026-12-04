@@ -115,6 +115,37 @@ export function chargesRouter(deps: ChargeDeps): Router {
         });
     });
 
+    // Linha do tempo da cobrança (tela de suporte): eventos de estado,
+    // tentativas de webhook e evidências, em ordem cronológica.
+    router.get("/:id/timeline", async (req: Request, res: Response) => {
+        const slug = req.get("X-Producer-Slug") ?? "";
+        const producer = await deps.prisma.producer.findUnique({ where: { slug } });
+        if (!producer) {
+            res.status(404).json(errorBody("producer_not_found", "X-Producer-Slug não encontrado"));
+            return;
+        }
+        const rawId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+        const charge = await deps.prisma.charge.findUnique({ where: { id: rawId ?? "" } });
+        if (!charge || charge.producerId !== producer.id) {
+            res.status(404).json(errorBody("charge_not_found", "cobrança não encontrada"));
+            return;
+        }
+        const events = await deps.prisma.timelineEvent.findMany({
+            where: { entityType: "charge", entityId: charge.id },
+            orderBy: { createdAt: "asc" },
+        });
+        res.json({
+            timeline: events.map((event) => ({
+                id: event.id,
+                type: event.type,
+                message: event.message,
+                // data é JSON serializado no banco; devolve objeto pronto.
+                data: event.data ? (JSON.parse(event.data) as Record<string, unknown>) : null,
+                at: event.createdAt.toISOString(),
+            })),
+        });
+    });
+
     // Consulta sob demanda ao provedor (timeout, Caso A/B, tela de suporte).
     router.post("/:id/check", async (req: Request, res: Response) => {
         const slug = req.get("X-Producer-Slug") ?? "";
