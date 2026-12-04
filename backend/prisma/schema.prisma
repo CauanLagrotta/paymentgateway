@@ -114,7 +114,11 @@ model WebhookDelivery {
   payload       String
   /// PENDENTE | ENTREGUE | FALHOU (fila morta após 3 tentativas).
   status        String    @default("PENDENTE")
+  /// Tentativas globais (log/histórico — nunca reseta).
   attempts      Int       @default(0)
+  /// Tentativas do ciclo atual: zera no reenvio (Etapa 3 Q2 — "reiniciando
+  /// a sequência" T0, +30 s, +150 s). É o `attempt` enviado no corpo.
+  cycleAttempts Int       @default(0)
   nextAttemptAt DateTime?
   lastAttemptAt DateTime?
   createdAt     DateTime  @default(now())
