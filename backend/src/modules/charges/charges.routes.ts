@@ -12,6 +12,19 @@ function errorBody(code: string, message: string, details?: FieldError[]) {
     return details ? { error: { code, message, details } } : { error: { code, message } };
 }
 
+/**
+ * `data` é JSON gravado por nós, mas a coluna aceita string livre: uma linha
+ * corrompida não pode derrubar a linha do tempo inteira (vira `null`).
+ */
+function parseEventData(raw: string): Record<string, unknown> | null {
+    try {
+        const parsed: unknown = JSON.parse(raw);
+        return typeof parsed === "object" && parsed !== null ? (parsed as Record<string, unknown>) : null;
+    } catch {
+        return null;
+    }
+}
+
 function mapCreateResult(result: CreateChargeResult, res: Response): void {
     switch (result.kind) {
         case "created":
@@ -132,15 +145,16 @@ export function chargesRouter(deps: ChargeDeps): Router {
         }
         const events = await deps.prisma.timelineEvent.findMany({
             where: { entityType: "charge", entityId: charge.id },
-            orderBy: { createdAt: "asc" },
+            // Tie-break por id: eventos no mesmo milissegundo (tentativa +
+            // falha no mesmo tick) precisam de ordem determinística no SQLite.
+            orderBy: [{ createdAt: "asc" }, { id: "asc" }],
         });
         res.json({
             timeline: events.map((event) => ({
                 id: event.id,
                 type: event.type,
                 message: event.message,
-                // data é JSON serializado no banco; devolve objeto pronto.
-                data: event.data ? (JSON.parse(event.data) as Record<string, unknown>) : null,
+                data: event.data ? parseEventData(event.data) : null,
                 at: event.createdAt.toISOString(),
             })),
         });
