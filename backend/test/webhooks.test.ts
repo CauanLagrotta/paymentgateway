@@ -413,4 +413,27 @@ describe("Etapa 3 — webhook ao produtor", () => {
         expect(foreign.status).toBe(404);
         expect(missing.status).toBe(404);
     });
+
+    it("should return the charge timeline in order, scoped to the producer", async () => {
+        const chargeId = await cardCharge();
+        await dispatcher(fakeFetch(() => jsonResponse(500)).impl, [0, 0]).processDue();
+
+        const timeline = await request(app).get(`/charges/${chargeId}/timeline`).set("X-Producer-Slug", "loja-ana");
+        const foreign = await request(app)
+            .get(`/charges/${chargeId}/timeline`)
+            .set("X-Producer-Slug", "duda-infoprodutos");
+        const missing = await request(app).get("/charges/ch_inexistente/timeline").set("X-Producer-Slug", "loja-ana");
+
+        expect(timeline.status).toBe(200);
+        const types = timeline.body.timeline.map((event: { type: string }) => event.type);
+        expect(types).toContain("charge.created");
+        expect(types).toContain("webhook.attempt");
+        // Ordem cronológica preservada (a tela desenha de cima para baixo).
+        const timestamps = timeline.body.timeline.map((event: { at: string }) => event.at);
+        expect([...timestamps].sort()).toEqual(timestamps);
+        const attempt = timeline.body.timeline.find((event: { type: string }) => event.type === "webhook.attempt");
+        expect(attempt.data).toMatchObject({ attempt: 1, outcome: "http_error" });
+        expect(foreign.status).toBe(404);
+        expect(missing.status).toBe(404);
+    });
 });
