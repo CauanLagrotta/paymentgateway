@@ -323,7 +323,7 @@ export function SupportScreen() {
                                                             : log.outcome}
                                                         {log.durationMs !== null ? ` · ${log.durationMs} ms` : ""}
                                                     </span>
-                                                    <span className="text-gray-400">{when(log.at)}</span>
+                                                    <span className="text-gray-500">{when(log.at)}</span>
                                                     {log.error && <span className="text-red-600">{log.error}</span>}
                                                 </li>
                                             ))}
