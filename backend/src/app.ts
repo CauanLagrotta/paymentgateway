@@ -4,6 +4,7 @@ import { prisma as defaultPrisma } from "./db.js";
 import { chargesRouter } from "./modules/charges/charges.routes.js";
 import { providerCallbacksRouter } from "./modules/charges/callbacks.routes.js";
 import { httpProviderClient, type ProviderClient } from "./modules/provider/provider-client.js";
+import { webhooksRouter } from "./modules/webhooks/webhooks.routes.js";
 
 export interface AppOptions {
     /** Cliente do provedor falso; os testes injetam um fake instantâneo. */
@@ -26,6 +27,7 @@ export function createApp(prismaClient: PrismaClient = defaultPrisma, options: A
 
     app.use("/charges", chargesRouter({ prisma: prismaClient, provider }));
     app.use("/provider-callbacks", providerCallbacksRouter({ prisma: prismaClient }));
+    app.use("/webhooks", webhooksRouter({ prisma: prismaClient }));
 
     app.use((_req, res) => {
         res.status(404).json({ error: { code: "not_found", message: "rota não encontrada" } });
