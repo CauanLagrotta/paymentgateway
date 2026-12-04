@@ -4,6 +4,28 @@
 > cobrança `ch_57c5e2cd3a4e42fdb44913984b3a24ce` (produtor `duda-infoprodutos`,
 > card R$ 99,00), entrega `cmx9h2cug0003eo9k4fwqq2h4` com tentativa HTTP 301.
 
+## Como reproduzir (curl)
+
+```bash
+# 1. Provedor aprova; receptor passa a responder 301 (URL antiga).
+curl -s -X POST localhost:4001/control -H 'Content-Type: application/json' -d '{"mode":"approve"}'
+curl -s -X POST localhost:4002/control -H 'Content-Type: application/json' -d '{"mode":"redirect"}'
+
+# 2. Venda aprovada → evento payment.approved enfileirado.
+curl -s -X POST localhost:3000/charges \
+  -H 'Content-Type: application/json' \
+  -H 'X-Producer-Slug: duda-infoprodutos' \
+  -H 'Idempotency-Key: caso-c-1' \
+  -d '{"amount":9900,"method":"card","buyerName":"Comprador Caso C","buyerEmail":"comprador@example.com"}'
+# → copie o "id" para $ID; o tick do dispatcher envia em ~5 s
+
+# 3. Resultado: entrega FALHOU com 1 tentativa HTTP 301 (3xx não é seguido).
+curl -s "localhost:3000/charges/$ID/webhooks" -H 'X-Producer-Slug: duda-infoprodutos'
+
+# Reset do receptor para os próximos testes:
+curl -s -X POST localhost:4002/control -H 'Content-Type: application/json' -d '{"mode":"ok"}'
+```
+
 ## O que sei (fatos dos dados)
 
 - O evento `payment.approved` (`EV-3001`) foi gerado com destino

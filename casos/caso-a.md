@@ -4,6 +4,25 @@
 > cobrança `ch_7c7a4ab07d214f1096a22152e3b837b3` (produtor `loja-ana`, PIX
 > R$ 197,00).
 
+## Como reproduzir (curl)
+
+```bash
+# 1. Cria a cobrança PIX — nasce PENDENTE e nada muda sem transição.
+curl -s -X POST localhost:3000/charges \
+  -H 'Content-Type: application/json' \
+  -H 'X-Producer-Slug: loja-ana' \
+  -H 'Idempotency-Key: caso-a-1' \
+  -d '{"amount":19700,"method":"pix","buyerName":"Cliente Teste","buyerEmail":"cliente@teste.com"}'
+# → copie o "id" da resposta para $ID
+
+# 2. Linha do tempo e webhooks (o segundo vem vazio — nenhum envio registrado).
+curl -s "localhost:3000/charges/$ID/timeline" -H 'X-Producer-Slug: loja-ana'
+curl -s "localhost:3000/charges/$ID/webhooks"  -H 'X-Producer-Slug: loja-ana'
+
+# 3. Consulta sob demanda ao provedor (o que o suporte faria em seguida).
+curl -s -X POST "localhost:3000/charges/$ID/check" -H 'X-Producer-Slug: loja-ana'
+```
+
 ## O que sei (fatos dos dados)
 
 - 10:02:41 — o banco registrou o Pix como `CONFIRMADO` (`ref=TX-1001`,
