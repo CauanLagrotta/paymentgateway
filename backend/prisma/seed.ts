@@ -8,7 +8,9 @@ const producers = [
     {
         slug: "loja-ana",
         name: "Loja Ana",
-        webhookUrl: "https://lojaana.example/hook",
+        // Aponta para o receptor local (DECISOES 41): o simulador entrega de
+        // verdade — o produtor "real" seria uma URL qualquer.
+        webhookUrl: "http://localhost:4002/webhook",
         webhookSecret: "whsec_lojaana_ficticio_nada_real",
         feePercentBps: 479,
         feeFixedCents: 39,
@@ -17,7 +19,7 @@ const producers = [
     {
         slug: "rafa-cursos",
         name: "Rafa Cursos",
-        webhookUrl: "https://rafa.example/hook",
+        webhookUrl: "http://localhost:4002/webhook",
         webhookSecret: "whsec_rafa_ficticio_nada_real",
         feePercentBps: 499,
         feeFixedCents: 39,
@@ -26,7 +28,7 @@ const producers = [
     {
         slug: "duda-infoprodutos",
         name: "Duda Infoprodutos",
-        webhookUrl: "http://duda.example/webhook",
+        webhookUrl: "http://localhost:4002/webhook",
         webhookSecret: "whsec_duda_ficticio_nada_real",
         feePercentBps: 479,
         feeFixedCents: 0,
@@ -38,7 +40,8 @@ async function main() {
     for (const producer of producers) {
         await prisma.producer.upsert({
             where: { slug: producer.slug },
-            update: {},
+            // update com webhookUrl: bancos já populados migram para o receptor local.
+            update: { webhookUrl: producer.webhookUrl },
             create: producer,
         });
     }
