@@ -19,8 +19,8 @@ não usa nenhum dado real, chave ou provedor de verdade.
 | Receptor de webhook | `webhook-receiver/` — valida assinatura e simula falhas, porta `:4002` |
 | Frontend | `frontend/` — React + Vite + Tailwind, porta `:5173` |
 | Especificação | `ESPECIFICACAO.md` — 15 perguntas respondidas **antes** de programar |
-| Casos | `casos/caso-a.md` … `caso-d.md` — reproduzidos no simulador |
-| Decisões | `DECISOES.md` — 45 decisões com o porquê de cada uma |
+| Casos | `casos/caso-a.md` … `caso-d.md` — A e C reproduzidos no simulador, B análogo, D só escrita |
+| Decisões | `DECISOES.md` — 49 decisões com o porquê de cada uma |
 
 ## Onde usei IA
 
@@ -30,7 +30,7 @@ ambiente de desenvolvimento, ao longo de toda a construção.
 | Uso | Detalhe |
 |---|---|
 | Código do simulador | Backend, provedor, receptor e frontend foram **redigidos com a IA** a partir da minha `ESPECIFICACAO.md`; eu revisei, ajustei e testei cada entrega |
-| Testes automatizados | Estrutura e asserções propostas pela IA; os 110 testes passam e eu validei o que cada um cobre |
+| Testes automatizados | Estrutura e asserções propostas pela IA; os 116 testes passam e eu validei o que cada um cobre |
 | Documentação | `DECISOES.md`, `HANDOFF.md`, `casos/*` e este arquivo redigidos com apoio da IA |
 | Revisão de código | Subagente revisor independente (prompt de revisão padrão do time) rodou **bloqueando** entregas com problemas — a Fase 5 (webhook) só foi para o ar depois de corrigir 3 achados médios e 4 baixos apontados por ele |
 | Correção de bugs | Ex.: falha de concorrência no envio de webhook (claim atômico) e ordenação de colunas em migração SQLite — detectados na revisão e corrigidos por mim com a IA |
@@ -71,6 +71,6 @@ npm run dev
 ```
 
 - Frontend: <http://localhost:5173> (checkout, painel e **tela de suporte**)
-- Testes: `npm test` (110 verdes: 81 backend + 16 provedor + 13 receptor)
+- Testes: `npm test` (116 verdes: 83 backend + 16 provedor + 13 receptor + 4 frontend)
 - Casos: siga `casos/caso-a.md` e `casos/caso-c.md` — cada um traz os
   `curl` exatos usados na reprodução

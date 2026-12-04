@@ -828,14 +828,15 @@ se não bater). A tela busca cobrança + timeline + webhooks **em paralelo**
 
 ### 48. Casos reproduzidos com evidência real e IDs do ambiente local
 
-Cada arquivo em `casos/` traz os IDs efetivos da execução (cobrança, entrega,
+Os casos A e C trazem os IDs efetivos da execução (cobrança, entrega,
 tentativa com status HTTP e duração) — não é transcrição do enunciado, é
 saída do simulador. **Caso A:** cobrança PIX fica `PENDENTE`, `webhooks` vazio
 e `check` grava `charge.provider_pending` (nenhum `payment.approved` nasce sem
 transição de estado). **Caso C:** receptor no modo `redirect` → 301 → entrega
 `FALHOU` na 1ª tentativa (3xx é permanente, decisão 37; o enunciado usa 3
 tentativas, a conclusão é a mesma). **Caso B:** fluxo análogo documentado com
-timeout do provedor; **Caso D:** só escrita, como manda o enunciado.
+timeout do provedor (sem rota de saque no backend — Etapa 5 pendente);
+**Caso D:** só escrita, como manda o enunciado.
 
 ### 49. LEIAME declara o uso de IA por tabela
 
@@ -844,6 +845,29 @@ O `LEIAME.md` lista em tabela o que a IA redigiu (código, testes, docs,
 revisão) e, separado, o que **não** foi delegado (especificação, regras de
 negócio com justificativa em `DECISOES.md`, interpretação dos casos) — com
 fontes consultadas (Stripe webhooks/idempotency, Prisma, Express, MDN).
+
+### 50. Correções do review da Fase 6
+
+O `/review` deu BLOCK (2 MEDIUM + 8 LOW) e o re-review, **APPROVE** depois
+das correções. As que mudaram comportamento:
+
+- **Tolerância a falha parcial na timeline:** `parseEventData` (decisão 47)
+  passou a try/catch **por evento** — uma linha com `data` corrompida vira
+  `null` em vez de 500 no endpoint inteiro (o `data` é `String?` livre no
+  modelo; só a escrita é nossa).
+- **A tela não pode crashar:** `search()` checa 404 **e** `.ok` nos **3**
+  responses (antes só `chargeRes`) — um 5xx em timeline/webhooks viraria
+  `TypeError` no render e, sem error boundary, derrubava a árvore React.
+- **Ordem determinística:** `orderBy` ganhou tie-break `[{createdAt},{id}]`
+  — eventos no mesmo milissegundo (tentativa + falha no mesmo tick) não têm
+  ordem garantida no SQLite; o teste prova a ordenação por id.
+- **Acessibilidade da tela:** contraste do timestamp `text-gray-400` →
+  `text-gray-500` (WCAG AA 4,5:1); reenvio com `disabled`/"Enviando…"
+  (um POST por clique) e confirmação com `role="status"` (anúncio por
+  leitor de tela).
+- **Teste da UI:** vitest + jsdom + Testing Library no `frontend` (4 casos:
+  404, 5xx sem crash, confirmação de reenvio, guarda de clique duplo) — a
+  tela era a única mudança sem cobertura.
 
 ---
 
@@ -866,6 +890,8 @@ fontes consultadas (Stripe webhooks/idempotency, Prisma, Express, MDN).
 | 2026-12-03 | Fase 5 | Decisões 37–44: `attempt` injetado no envio, evento na mesma transação da transição, ciclo 3 tentativas (3xx/4xx = permanente), verificação HMAC independente no receptor, seed p/ receptor local, modos de falha sem gravação + `slow` com dedup no retry, rotas `/charges/:id/webhooks` e `/webhooks/:id/resend` |
 | 2026-12-04 | Fase 5 | Review BLOCK corrigido (3 MEDIUM + 4 LOW): decisão 45 — claim atômico no envio, `cycleAttempts` (migração nova) p/ reiniciar o ciclo no resend, escape no painel do receptor, `await` no `slow`, `eventId` na timeline, código morto removido |
 | 2026-12-04 | Fase 6 | Decisões 46–49: roteamento por pathname sem router, `GET /charges/:id/timeline` com ownership e `data` parseado, casos A–D com IDs reais da execução, `LEIAME.md` com tabela de uso de IA |
+| 2026-12-04 | Fase 6 | Review BLOCK corrigido (2 MEDIUM + 8 LOW): decisão 50 — guard por evento no parse da timeline, `.ok` nos 3 fetch da tela, tie-break do `orderBy`, contraste AA, guarda de reenvio, testes de UI (vitest + RTL) |
+| 2026-12-04 | Fase 6 | Re-review **APPROVE**; 2 LOWs de documentação corrigidos (curl nos casos A/C e esta linha no registro) |
 
 > [!note]
 > Toda fase nova acrescenta suas decisões aqui — inclusive as que mudaram
