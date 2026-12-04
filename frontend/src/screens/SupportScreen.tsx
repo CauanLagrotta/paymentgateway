@@ -97,6 +97,7 @@ export function SupportScreen() {
     const [timeline, setTimeline] = useState<TimelineEvent[]>([]);
     const [deliveries, setDeliveries] = useState<Delivery[]>([]);
     const [resent, setResent] = useState<string | null>(null);
+    const [sendingId, setSendingId] = useState<string | null>(null);
 
     /** Busca cobrança + linha do tempo + webhooks em paralelo (mesmo produtor). */
     async function search(event: React.FormEvent) {
@@ -111,11 +112,19 @@ export function SupportScreen() {
                 fetch(`${API}/charges/${encodeURIComponent(chargeId.trim())}/timeline`, { headers }),
                 fetch(`${API}/charges/${encodeURIComponent(chargeId.trim())}/webhooks`, { headers }),
             ]);
-            if (chargeRes.status === 404 || timelineRes.status === 404) {
+            if (chargeRes.status === 404 || timelineRes.status === 404 || webhooksRes.status === 404) {
                 throw new Error("Cobrança não encontrada para este produtor (confira o ID e o slug).");
             }
+            // Qualquer 5xx nas outras duas leituras derrubaria o render
+            // (body sem a chave esperada) — trate junto do chargeRes.
             if (!chargeRes.ok) {
                 throw new Error(`Erro ${chargeRes.status} ao consultar o gateway.`);
+            }
+            if (!timelineRes.ok) {
+                throw new Error(`Erro ${timelineRes.status} ao carregar a linha do tempo.`);
+            }
+            if (!webhooksRes.ok) {
+                throw new Error(`Erro ${webhooksRes.status} ao carregar os avisos de webhook.`);
             }
             const chargeBody = (await chargeRes.json()) as { charge: ChargeView };
             const timelineBody = (await timelineRes.json()) as { timeline: TimelineEvent[] };
@@ -135,6 +144,10 @@ export function SupportScreen() {
 
     /** Reenvio de webhook em fila morta — reinicia o ciclo (T0, +30 s, +150 s). */
     async function resend(deliveryId: string) {
+        if (sendingId) {
+            return;
+        }
+        setSendingId(deliveryId);
         setResent(null);
         try {
             const res = await fetch(`${API}/webhooks/${encodeURIComponent(deliveryId)}/resend`, {
@@ -150,11 +163,16 @@ export function SupportScreen() {
                 const webhooksRes = await fetch(`${API}/charges/${encodeURIComponent(charge.id)}/webhooks`, {
                     headers: { "X-Producer-Slug": slug },
                 });
+                if (!webhooksRes.ok) {
+                    throw new Error(`Erro ${webhooksRes.status} ao atualizar os avisos.`);
+                }
                 const body = (await webhooksRes.json()) as { deliveries: Delivery[] };
                 setDeliveries(body.deliveries);
             }
         } catch (err) {
             setError(err instanceof Error ? err.message : "Falha ao reenviar.");
+        } finally {
+            setSendingId(null);
         }
     }
 
@@ -283,14 +301,15 @@ export function SupportScreen() {
                                             {delivery.status === "FALHOU" && (
                                                 <button
                                                     onClick={() => void resend(delivery.id)}
-                                                    className="rounded-md border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 transition hover:bg-red-50 focus-visible:ring-2 focus-visible:ring-red-300 focus-visible:outline-none"
+                                                    disabled={sendingId === delivery.id}
+                                                    className="rounded-md border border-red-300 bg-white px-3 py-1.5 text-xs font-semibold text-red-700 transition hover:bg-red-50 focus-visible:ring-2 focus-visible:ring-red-300 focus-visible:outline-none disabled:opacity-60"
                                                 >
-                                                    Reenviar
+                                                    {sendingId === delivery.id ? "Enviando…" : "Reenviar"}
                                                 </button>
                                             )}
                                         </div>
                                         {resent === delivery.id && (
-                                            <p className="mt-2 text-xs text-emerald-700">
+                                            <p role="status" className="mt-2 text-xs text-emerald-700">
                                                 Reenvio agendado — o ciclo recomeça em T0.
                                             </p>
                                         )}
