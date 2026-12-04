@@ -5,6 +5,7 @@ import { buildPixCode } from "../../domain/pix-code.js";
 import { sha256Hex, stableStringify } from "../../lib/hash.js";
 import { isUniqueViolation } from "../../lib/prisma-errors.js";
 import type { PaymentLookup, ProviderClient, RegisterResult } from "../provider/provider-client.js";
+import { buildWebhookDelivery } from "../webhooks/events.js";
 import { applyChargeTransition, expireChargeIfDue, recordTimelineEvent } from "./transitions.js";
 
 const DEFAULT_PIX_EXPIRES_IN_MS = 30 * 60 * 1000;
@@ -266,11 +267,25 @@ async function persistNewCharge(deps: ChargeDeps, ctx: NewChargeContext): Promis
         createdAt: now.toISOString(),
         expiresAt: expiresAt ? expiresAt.toISOString() : null,
     };
+    // Nasce PAGO/RECUSADO = o produtor já tem o que saber (Etapa 3).
+    const webhook = buildWebhookDelivery(
+        {
+            id: chargeId,
+            producerId,
+            amountCents: value.amount,
+            method: value.method,
+            buyerName: value.buyerName,
+            buyerEmail: value.buyerEmail,
+        },
+        birth.status,
+        now
+    );
 
     try {
-        // Atômico: cobrança + resposta da idempotência + linha do tempo nascem
-        // juntos — não existe janela em que outra requisição veja metade.
-        // Quem perde a corrida da chave aborta aqui (UNIQUE) e faz replay.
+        // Atômico: cobrança + resposta da idempotência + linha do tempo + o
+        // aviso ao produtor nascem juntos — não existe janela em que outra
+        // requisição veja metade. Quem perde a corrida da chave aborta aqui
+        // (UNIQUE) e faz replay.
         await deps.prisma.$transaction([
             deps.prisma.charge.create({
                 data: {
@@ -322,6 +337,7 @@ async function persistNewCharge(deps: ChargeDeps, ctx: NewChargeContext): Promis
                       }),
                   ]
                 : []),
+            ...(webhook ? [deps.prisma.webhookDelivery.create({ data: webhook })] : []),
         ]);
     } catch (error) {
         // Corrida: outra requisição com a mesma chave gravou primeiro — o
@@ -395,7 +411,8 @@ export async function getCharge(deps: ChargeDeps, id: string, producerId: string
     if (!charge || charge.producerId !== producerId) {
         return null;
     }
-    if (await expireChargeIfDue(deps.prisma, charge)) {
+    const snapshot = charge;
+    if (await deps.prisma.$transaction((tx) => expireChargeIfDue(tx, snapshot))) {
         charge = await deps.prisma.charge.findUnique({ where: { id } });
     }
     return charge ? toChargeView(charge) : null;
@@ -471,7 +488,8 @@ export async function checkCharge(deps: ChargeDeps, id: string, producerId: stri
     if (!charge || charge.producerId !== producerId) {
         return { kind: "not_found", view: null, providerStatus: null, changed: false };
     }
-    if (await expireChargeIfDue(deps.prisma, charge)) {
+    const snapshot = charge;
+    if (await deps.prisma.$transaction((tx) => expireChargeIfDue(tx, snapshot))) {
         charge = await deps.prisma.charge.findUnique({ where: { id } });
         if (!charge) {
             return { kind: "not_found", view: null, providerStatus: null, changed: false };

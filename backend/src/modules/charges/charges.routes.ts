@@ -73,6 +73,48 @@ export function chargesRouter(deps: ChargeDeps): Router {
         res.json(charge);
     });
 
+    // Avisos do evento desta cobrança + histórico de tentativas (tela de suporte).
+    router.get("/:id/webhooks", async (req: Request, res: Response) => {
+        const slug = req.get("X-Producer-Slug") ?? "";
+        const producer = await deps.prisma.producer.findUnique({ where: { slug } });
+        if (!producer) {
+            res.status(404).json(errorBody("producer_not_found", "X-Producer-Slug não encontrado"));
+            return;
+        }
+        const rawId = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
+        const charge = await deps.prisma.charge.findUnique({ where: { id: rawId ?? "" } });
+        if (!charge || charge.producerId !== producer.id) {
+            res.status(404).json(errorBody("charge_not_found", "cobrança não encontrada"));
+            return;
+        }
+        const deliveries = await deps.prisma.webhookDelivery.findMany({
+            where: { chargeId: charge.id },
+            include: { attemptLogs: { orderBy: { attemptNumber: "asc" } } },
+            orderBy: { createdAt: "asc" },
+        });
+        res.json({
+            deliveries: deliveries.map((delivery) => ({
+                id: delivery.id,
+                eventId: delivery.eventId,
+                type: delivery.type,
+                status: delivery.status,
+                attempts: delivery.attempts,
+                cycleAttempts: delivery.cycleAttempts,
+                nextAttemptAt: delivery.nextAttemptAt?.toISOString() ?? null,
+                lastAttemptAt: delivery.lastAttemptAt?.toISOString() ?? null,
+                createdAt: delivery.createdAt.toISOString(),
+                attemptLogs: delivery.attemptLogs.map((log) => ({
+                    attempt: log.attemptNumber,
+                    httpStatus: log.httpStatus,
+                    outcome: log.outcome,
+                    error: log.error,
+                    durationMs: log.durationMs,
+                    at: log.createdAt.toISOString(),
+                })),
+            })),
+        });
+    });
+
     // Consulta sob demanda ao provedor (timeout, Caso A/B, tela de suporte).
     router.post("/:id/check", async (req: Request, res: Response) => {
         const slug = req.get("X-Producer-Slug") ?? "";

@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { originsFor, type ChargeStatus } from "../../domain/charge-states.js";
+import { enqueueChargeWebhook } from "../webhooks/events.js";
 
 export interface TransitionOptions {
     /** Motivo exibido na linha do tempo (ex.: "callback do provedor"). */
@@ -32,7 +33,7 @@ export async function applyChargeTransition(
     // Relê dentro da transação: a leitura do chamador pode ser antiga (no
     // `check` ela vem antes da ida ao provedor) — o `from` da linha do tempo
     // precisa ser o status real imediatamente anterior à troca.
-    const current = await tx.charge.findUnique({ where: { id: charge.id }, select: { status: true } });
+    const current = await tx.charge.findUnique({ where: { id: charge.id } });
     if (!current || !origins.includes(current.status as ChargeStatus)) {
         return false;
     }
@@ -60,6 +61,9 @@ export async function applyChargeTransition(
             data: JSON.stringify({ from, to, ...options.data }),
         },
     });
+    // Webhook na MESMA transação do estado (Etapa 3): ou nasce os dois, ou
+    // nenhum — o envio em si é depois, pelo dispatcher.
+    await enqueueChargeWebhook(tx, current, to, now);
     return true;
 }
 
