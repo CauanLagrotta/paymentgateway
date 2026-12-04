@@ -2,13 +2,16 @@
 
 > [!tip] TL;DR
 > Simulador de gateway AmploPay (teste técnico) em `/home/c2000/projects/paymentgateway`,
-> branch `cauan-lagrotta`. **Fases 0–5 commitadas e pushadas no fork**
-> (`787cd0f`…`442015b` na Fase 5). Branch **pushada no fork**
+> branch `cauan-lagrotta`. **Fases 0–6 commitadas e pushadas no fork**
+> (`2e894b2`…`2dc570d` na Fase 6). Branch **pushada no fork**
 > `CauanLagrotta/paymentgateway` (**sem PR** — abrir só ao final dos itens mínimos).
-> Próximo passo exato: **iniciar a Fase 6** (tela de suporte — `CASOS.md` caso D),
-> seguindo o workflow: implementar → validar → `/review` → corrigir →
-> `/smart-commit` → **OK do usuário** → commits + push.
+> **Fase 6 (tela de suporte + casos + LEIAME): `/review` BLOCK → 10 achados
+> corrigidos → re-review APPROVE** (decisão 50; 116 testes verdes).
+> Próximo passo exato: **`/smart-commit` das correções → OK do usuário →
+> commits + push**. Depois decidir Etapas 4–5 (saldo/saque).
 > **Nunca commitar/push sem permissão explícita do usuário.**
+
+Atualizado em: 2026-12-04 (Fase 6 aprovada no re-review; correções prontas para commit).
 
 Atualizado em: 2026-12-04 (Fase 5 commitada e pushada).
 
@@ -58,12 +61,12 @@ para **todas** as fases:
 | **3** | Etapa 1 do enunciado — **Cobrança** (`POST /charges`, `Idempotency-Key`, estados, Pix EMV) | ✅ `/review` BLOCK (1 HIGH) corrigido → **APPROVE** no re-review; 27 testes novos, **37/37** | ✅ commitada (`e82457f`…`75d6d13`) |
 | **4** | Etapa 2 — **Pagamento e provedor** (registro no provedor, callbacks/dedup, `check`, painel) | ✅ **`/review` APPROVE** — 8 achados + 3 LOWs corrigidos; 81 testes verdes; smoke HIGH e dev vivo ok | ✅ commitada (`c795e97`…`7743260`) e pushada no fork |
 | **5** | Etapa 3 — **Webhook ao produtor** (HMAC, 3 tentativas, fila morta + resend, receptor `:4002`) | ✅ `/review` BLOCK → 3 MEDIUM + 4 LOW corrigidos → **re-review APPROVE** (decisão 45); 109 testes verdes; smoke real ok | ✅ commitada (`787cd0f`…`442015b`) e pushada no fork |
-| **6** | **Tela de suporte** (linha do tempo: eventos, tentativas, lançamentos) | ⬜ pendente | — |
-| **7** | **Frontend** (fluxo no Vite :5173) | ⬜ pendente | — |
-| **8** | **Casos A e C** (`casos/caso-a.md`, `caso-c.md` + reprodução no simulador) | ⬜ pendente | — |
-| **9** | Etapa 4 — **Saldo, taxas e conciliação** (ledger) | ⬜ pendente | — |
-| **10** | Etapa 5 — **Saque** | ⬜ pendente | — |
-| **11** | **Caso B** + `LEIAME.md` (desejável) | ⬜ pendente | — |
+| **6** | **Tela de suporte** (linha do tempo: eventos, tentativas, lançamentos) | ✅ `GET /charges/:id/timeline` + `SupportScreen` + rota `/suporte`; `/review` BLOCK → 10 achados corrigidos → **re-review APPROVE** (decisão 50); 116 testes verdes | ✅ commitada (`2e894b2`…`2dc570d`); correções pendentes |
+| **7** | **Frontend** (fluxo no Vite :5173) | ✅ roteamento por pathname + vitest/jsdom (4 testes da tela) | ✅ junto com a Fase 6 |
+| **8** | **Casos A e C** (`casos/caso-a.md`, `caso-c.md` + reprodução no simulador) | ✅ reproduzidos com IDs reais; `caso-b.md` (análogo) e `caso-d.md` (escrita) também criados | ✅ junto com a Fase 6 |
+| **9** | Etapa 4 — **Saldo, taxas e conciliação** (ledger) | ⬜ pendente — decidir com o usuário se entra antes da entrega | — |
+| **10** | Etapa 5 — **Saque** | ⬜ pendente — decidir com o usuário se entra antes da entrega | — |
+| **11** | **Caso B** + `LEIAME.md` (desejável) | ✅ `LEIAME.md` (fontes + uso de IA) e `casos/caso-b.md` criados | ✅ junto com a Fase 6 |
 
 > [!warning] Fases 3–11 são **reconstruídas**
 > O plano detalhado original (3–11) não está em arquivo nesta sessão; a lista
@@ -85,16 +88,19 @@ para **todas** as fases:
 
 ## 3. Próximo passo (passo exato)
 
-1. **Iniciar a Fase 6** — **tela de suporte** (`CASOS.md` caso D: linha do
-   tempo com eventos, tentativas de webhook, lançamentos; referência:
-   `ESPECIFICACAO.md`). Frontend Vite `:5173` + os endpoints de leitura já
-   existentes (`GET /charges/:id`, `GET /charges/:id/webhooks`).
-   Workflow: implementar → validar (gates + smoke + curls no fim da etapa) →
-   `/review` → corrigir → `/smart-commit` → **OK do usuário** → commits +
+1. **Fechar a Fase 6** — o `/review` deu BLOCK (2 MEDIUM + 8 LOW) e tudo foi
+   corrigido na working tree (guard do `JSON.parse` na timeline, checagem
+   `.ok` nos 3 fetch da tela, tie-break do `orderBy`, contraste, guarda de
+   reenvio, 4 testes de frontend, docs). Falta só o **re-review** (subagente
+   P4F) — se APPROVE: `/smart-commit` → **OK do usuário** → commits +
    `git push fork cauan-lagrotta`.
-2. Ao final de cada fase: atualizar `DECISOES.md`, a tabela deste arquivo e
+2. **Decidir Etapas 4–5** (saldo/taxas e saque — itens 9 e 10 da tabela)
+   com o usuário: o enunciado lista 5 etapas, mas o "mínimo" da entrega
+   (ESPECIFICACAO, simulador, casos, LEIAME) já está coberto. Prazo: 04/12
+   17:05.
+3. Ao final de cada fase: atualizar `DECISOES.md`, a tabela deste arquivo e
    **mandar os `curl` de cada chamada nova** (regra 7 do workflow).
-3. Ao final dos itens mínimos: abrir o PR `cauan-lagrotta` → `main`
+4. Ao final dos itens mínimos: abrir o PR `cauan-lagrotta` → `main`
    (`gh pr create -R amplopaydevelop/paymentgateway -B main -H CauanLagrotta:cauan-lagrotta`)
    — só então, conforme ordem do usuário.
 
@@ -164,18 +170,22 @@ para **todas** as fases:
 
 ## 5. Estado do repo (2026-12-04)
 
-- Branch `cauan-lagrotta` com **37 commits** (3 do template + 7 da Fase 0 +
+- Branch `cauan-lagrotta` com **43 commits** (3 do template + 7 da Fase 0 +
   6 das Fases 1–2 (`7308f82`…`90f6422`) + 4 da Fase 3
   (`e82457f`…`75d6d13`) + 8 da Fase 4 (`c795e97`…`7743260`) + 9 da Fase 5
-  (`787cd0f`…`442015b`)).
+  (`787cd0f`…`442015b`) + 6 da Fase 6 (`2e894b2`…`2dc570d`)).
 - **Remotes:** `origin` = `amplopaydevelop/paymentgateway` (base, READ);
   `fork` = `CauanLagrotta/paymentgateway` (dono, escrita). A branch
-  `cauan-lagrotta` está **pushada no fork** (até `442015b`) e trackea
+  `cauan-lagrotta` está **pushada no fork** (até `2dc570d`) e trackea
   `fork/cauan-lagrotta` — mesmo fluxo do `fitcultural`. Commits novos:
   `git push fork cauan-lagrotta`.
-- Working tree: **só o `HANDOFF.md` sujo** (este status — entra no docs commit
-  da Fase 6). Todo o resto da Fase 5 (incluindo a migração
-  `20261204210000_add_webhook_cycle_attempts`) está commitado.
+- Working tree: **suja com as correções do review da Fase 6** (esperado —
+  aguardando re-review + `/smart-commit` + OK): `charges.routes.ts`
+  (`parseEventData` + tie-break), `webhooks.test.ts` (+2 testes),
+  `SupportScreen.tsx` (`.ok` nos 3 fetch, guarda de reenvio, contraste),
+  `SupportScreen.test.tsx` (4 testes), `vitest.config.ts`,
+  `frontend/package.json` (deps + script `test`), `package-lock.json`,
+  `LEIAME.md`, `DECISOES.md`, `HANDOFF.md`.
 - `backend/.env` e `backend/dev.db` existem localmente e estão **gitignored**
   (ok — `DATABASE_URL` só aponta caminho de arquivo, não é segredo; versão
   versionada é `.env.example`).
