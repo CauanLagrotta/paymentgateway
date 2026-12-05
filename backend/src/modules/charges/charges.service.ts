@@ -6,6 +6,7 @@ import { sha256Hex, stableStringify } from "../../lib/hash.js";
 import { isUniqueViolation } from "../../lib/prisma-errors.js";
 import type { PaymentLookup, ProviderClient, RegisterResult } from "../provider/provider-client.js";
 import { buildWebhookDelivery } from "../webhooks/events.js";
+import { creditSaleData } from "../withdrawals/ledger.js";
 import { applyChargeTransition, expireChargeIfDue, recordTimelineEvent } from "./transitions.js";
 
 const DEFAULT_PIX_EXPIRES_IN_MS = 30 * 60 * 1000;
@@ -334,6 +335,15 @@ async function persistNewCharge(deps: ChargeDeps, ctx: NewChargeContext): Promis
                               message: birth.event.message,
                               data: JSON.stringify(birth.event.data),
                           },
+                      }),
+                  ]
+                : []),
+            // Nasce PAGO = nasce com o crédito do líquido (Etapa 4), na mesma
+            // transação do resto — caminho síncrono do registro no provedor.
+            ...(birth.status === "PAGO"
+                ? [
+                      deps.prisma.ledgerEntry.create({
+                          data: creditSaleData({ id: chargeId, producerId, amount: value.amount }, now),
                       }),
                   ]
                 : []),

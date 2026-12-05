@@ -1,5 +1,6 @@
 import type { Prisma, PrismaClient } from "@prisma/client";
 import { originsFor, type ChargeStatus } from "../../domain/charge-states.js";
+import { creditSale } from "../withdrawals/ledger.js";
 import { enqueueChargeWebhook } from "../webhooks/events.js";
 
 export interface TransitionOptions {
@@ -51,6 +52,12 @@ export async function applyChargeTransition(
         // Outro escritor aplicou primeiro — no-op (na corrida o `from` da
         // mensagem pode ter ficado para trás; o estado final está correto).
         return false;
+    }
+    if (to === "PAGO") {
+        // Crédito do líquido na MESMA transação da virada para PAGO (Etapa 4):
+        // ou a cobrança fica PAGO com o lançamento, ou nada acontece. O guard
+        // CAS garante uma única virada → um único crédito por cobrança.
+        await creditSale(tx, { id: current.id, producerId: current.producerId, amount: current.amountCents }, now);
     }
     await tx.timelineEvent.create({
         data: {
