@@ -869,6 +869,59 @@ das correções. As que mudaram comportamento:
   404, 5xx sem crash, confirmação de reenvio, guarda de clique duplo) — a
   tela era a única mudança sem cobertura.
 
+### 51. Saque nunca falha sem evidência (timeout ≠ FALHOU)
+
+Timeout/5xx/erro de conexão no `POST /withdrawals` ao provedor **não** vira
+`FALHOU`: o pedido fica `AGUARDANDO_RESPOSTA` com a reserva congelada e só
+fecha pela conciliação (`POST /withdrawals/:id/check`, ESPECIFICACAO E5Q3).
+Motivo: no cenário do `CASOS.md` o provedor já tinha **executado** o saque —
+marcar `FALHOU` e estornar criava **dupla liquidez** (dinheiro no banco +
+saldo restaurado). `unknown` (404) é a única evidência de que nada
+aconteceu: aí sim `FALHOU` devolve a reserva.
+
+### 52. Saldo é soma de lançamentos, com janela "a liberar"
+
+`GET /balance` deriva tudo do `LedgerEntry` (nunca de campo de saldo):
+`total` = `CREDIT − DEBIT`; `disponível` = crédito já liberado − débito −
+reserva + estorno; `reservado` = `RESERVE − REVERSAL`. Crédito de venda
+entra **"a liberar"** por `releaseDays` (2 dias úteis, configurável por
+produtor): aparece no total, mas não sai do disponível antes da janela.
+Saque reserva (`RESERVE`, −disponível) e, no sucesso, vira `REVERSAL` +
+`DEBIT` — a reserva "vira débito" (E5Q1).
+
+### 53. Crédito na MESMA transação da virada para PAGO
+
+O líquido (valor − taxa 4,79 % + R$ 0,39) é creditado junto do UPDATE para
+`PAGO` — tanto no caminho do callback/consulta (`applyChargeTransition`)
+quanto no nascimento síncrono da cobrança (`persistNewCharge`, que grava o
+status direto). O guard CAS (uma única virada) garante **um crédito por
+cobrança**; sem isso, cobrança nascia PAGO e o saldo ficava zero.
+
+### 54. Idempotência do saque espelha a das cobranças
+
+`Idempotency-Key` obrigatória, escopada por produtor
+(`{producerId}:withdrawal:{key}`), hash do payload: replay devolve o mesmo
+pedido (200), payload diferente dá 409, registro sem resposta dá 409 com
+`Retry-After` (pedido preso no meio). O provedor falso também deduplica
+pela mesma chave — reenvio não cria transferência dupla.
+
+### 55. Provedor falso ganha /withdrawals
+
+`POST /withdrawals` (dedup por chave, decide conforme o modo de
+comportamento), `GET /withdrawals[/:key]` e `POST /withdrawals/:key/decide`
+(fechar na mão, é o que o operador faz no Caso B). No modo `timeout` o
+registro **segue `processing`** e a resposta some: assim o `check` do
+gateway encontra "sem desfecho" e a espera é real — se o provedor já
+tivesse concluído, o Caso B fecharia sozinho e não demonstraria nada.
+
+### 56. Testes da Fase 7 (153 no total)
+
+`backend/test/withdrawals.test.ts` (25 casos: ledger, grafo, saldo com
+janela, reserva/débito/estorno, idempotência, Caso B, conciliação,
+ownership) + `provider/test/withdrawals.test.ts` (11 casos) + fake provider
+com saques. O crédito no nascimento síncrono também ganhou teste — foi o
+bug que o smoke real pegou (saldo zero com cobrança PAGO).
+
 ---
 
 ## Registro de mudanças
@@ -892,6 +945,7 @@ das correções. As que mudaram comportamento:
 | 2026-12-04 | Fase 6 | Decisões 46–49: roteamento por pathname sem router, `GET /charges/:id/timeline` com ownership e `data` parseado, casos A–D com IDs reais da execução, `LEIAME.md` com tabela de uso de IA |
 | 2026-12-04 | Fase 6 | Review BLOCK corrigido (2 MEDIUM + 8 LOW): decisão 50 — guard por evento no parse da timeline, `.ok` nos 3 fetch da tela, tie-break do `orderBy`, contraste AA, guarda de reenvio, testes de UI (vitest + RTL) |
 | 2026-12-04 | Fase 6 | Re-review **APPROVE**; 2 LOWs de documentação corrigidos (curl nos casos A/C e esta linha no registro) |
+| 2026-12-04 | Fase 7 | Decisões 51–56: saldo por lançamentos com janela de liberação, crédito do líquido na virada para PAGO (inclusive nascimento síncrono), saque com reserva/idempotência/conciliação, `AGUARDANDO_RESPOSTA` em timeout (Caso B), `/withdrawals` no provedor falso, 153 testes |
 
 > [!note]
 > Toda fase nova acrescenta suas decisões aqui — inclusive as que mudaram
