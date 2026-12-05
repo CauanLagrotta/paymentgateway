@@ -3,13 +3,18 @@ import express, { type Response } from "express";
 import {
     BEHAVIOR_MODES,
     decidePayment,
+    decideWithdrawal,
     getBehavior,
     getPayment,
+    getWithdrawal,
     listPayments,
+    listWithdrawals,
     registerPayment,
+    registerWithdrawal,
     setBehavior,
     type BehaviorMode,
     type PaymentRecord,
+    type WithdrawalRecord,
 } from "./store.js";
 
 export interface ProviderAppOptions {
@@ -147,6 +152,43 @@ async function decideAndNotify(
     });
 }
 
+/**
+ * Responde ao registro de saque conforme o comportamento escolhido — mesmo
+ * desenho de `respondRegistration`: o modo "timeout" efetiva o saque e
+ * esconde a resposta (é o que reproduce o Caso B no gateway).
+ */
+async function respondWithdrawal(
+    res: Response,
+    record: WithdrawalRecord,
+    mode: BehaviorMode,
+    delayMs: number,
+    hangMs: number
+): Promise<void> {
+    if (record.status !== "processing") {
+        // Re-registro (mesma chave): devolve o desfecho já dado.
+        res.json({ idempotencyKey: record.idempotencyKey, status: record.status, amount: record.amount });
+        return;
+    }
+    if (mode === "timeout") {
+        // Aceita mas não responde a tempo: o registro segue processando e o
+        // gateway fica sem desfecho (é o que mantém AGUARDANDO_RESPOSTA —
+        // Caso B). A resposta, quando enfim sai, ninguém está esperando.
+        await sleep(hangMs);
+        res.json({ idempotencyKey: record.idempotencyKey, status: record.status, amount: record.amount });
+        return;
+    }
+    if (mode === "error500") {
+        res.status(500).json(errorBody("provider_error", "erro simulado do provedor"));
+        return;
+    }
+    if (mode === "delay") {
+        await sleep(delayMs);
+    }
+    const status = mode === "reject" ? "rejected" : "concluded";
+    decideWithdrawal(record.idempotencyKey, status);
+    res.status(201).json({ idempotencyKey: record.idempotencyKey, status, amount: record.amount });
+}
+
 export function createApp(options: ProviderAppOptions = {}) {
     const callbackUrl = resolveCallbackUrl(options.callbackUrl);
     const notify = options.notify ?? httpNotify(callbackUrl);
@@ -213,6 +255,51 @@ export function createApp(options: ProviderAppOptions = {}) {
         res.json({ chargeId: record.chargeId, status: record.status, notified });
     });
 
+    // Saque do produtor: o provedor deduplica por idempotency key e decide
+    // conforme o comportamento (approve → concluded, reject → rejected,
+    // timeout → conclui mas esconde a resposta — Caso B).
+    app.post("/withdrawals", async (req, res) => {
+        const body = (req.body ?? {}) as Record<string, unknown>;
+        const key = body.idempotencyKey;
+        const amount = body.amount;
+        if (typeof key !== "string" || key.trim().length === 0 || key.length > 255 || !isValidAmount(amount)) {
+            res.status(400).json(errorBody("invalid_withdrawal", "idempotencyKey e amount inteiro positivo"));
+            return;
+        }
+        const record = registerWithdrawal({ idempotencyKey: key, amount });
+        const behavior = getBehavior();
+        await respondWithdrawal(res, record, behavior.mode, behavior.delayMs, hangMs);
+    });
+
+    app.get("/withdrawals", (_req, res) => {
+        res.json({ withdrawals: listWithdrawals() });
+    });
+
+    app.get("/withdrawals/:idempotencyKey", (req, res) => {
+        const record = getWithdrawal(req.params.idempotencyKey ?? "");
+        if (!record) {
+            res.status(404).json(errorBody("withdrawal_not_found", "saque não encontrado"));
+            return;
+        }
+        res.json({ idempotencyKey: record.idempotencyKey, status: record.status, amount: record.amount });
+    });
+
+    // Decide manualmente um saque pendente (painel do operador) — é assim
+    // que o Caso B fecha depois da espera.
+    app.post("/withdrawals/:idempotencyKey/decide", (req, res) => {
+        const status = (req.body as Record<string, unknown> | undefined)?.status;
+        if (status !== "concluded" && status !== "rejected") {
+            res.status(400).json(errorBody("invalid_decide", "status deve ser concluded ou rejected"));
+            return;
+        }
+        const record = decideWithdrawal(req.params.idempotencyKey ?? "", status);
+        if (!record) {
+            res.status(404).json(errorBody("withdrawal_not_found", "saque não encontrado"));
+            return;
+        }
+        res.json({ idempotencyKey: record.idempotencyKey, status: record.status, amount: record.amount });
+    });
+
     app.get("/control", (_req, res) => {
         res.json({ behavior: getBehavior() });
     });
@@ -261,6 +348,9 @@ function panelHtml(): string {
     <h2>Pagamentos</h2>
     <table><thead><tr><th>cobrança</th><th>método</th><th>valor (centavos)</th><th>status</th><th></th></tr></thead>
     <tbody id="rows"></tbody></table>
+    <h2>Saques</h2>
+    <table><thead><tr><th>chave</th><th>valor (centavos)</th><th>status</th></tr></thead>
+    <tbody id="wdrows"></tbody></table>
     <script>
       const modes = ["approve", "reject", "delay", "timeout", "error500"];
       const labels = { approve: "aprovar", reject: "recusar", delay: "atrasar", timeout: "não responder (timeout)", error500: "erro 500" };
@@ -275,6 +365,7 @@ function panelHtml(): string {
       async function refresh() {
         const { behavior } = await (await fetch("/control")).json();
         const list = await (await fetch("/payments")).json();
+        const withdrawals = await (await fetch("/withdrawals")).json();
         document.getElementById("modes").innerHTML = modes.map((m) =>
           '<button onclick="setMode(' + "'" + m + "'" + ')">' + labels[m] + "</button>").join("");
         document.getElementById("behavior").textContent = "Modo atual: " + labels[behavior.mode];
@@ -288,6 +379,9 @@ function panelHtml(): string {
           return "<tr><td>" + id + "</td><td>" + esc(p.method) + "</td><td>" + esc(p.amount) + "</td><td>" + esc(p.status) +
             "</td><td>" + action + "</td></tr>";
         }).join("") || '<tr><td colspan="5">nenhum pagamento registrado ainda</td></tr>';
+        document.getElementById("wdrows").innerHTML = withdrawals.withdrawals.map((w) =>
+          "<tr><td>" + esc(w.idempotencyKey) + "</td><td>" + esc(w.amount) + "</td><td>" + esc(w.status) + "</td></tr>"
+        ).join("") || '<tr><td colspan="3">nenhum saque registrado ainda</td></tr>';
       }
       refresh(); setInterval(refresh, 5000);
     </script>
