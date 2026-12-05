@@ -14,9 +14,19 @@ export type RegisterResult =
  */
 export type PaymentLookup = "approved" | "rejected" | "pending" | "unknown" | "unreachable";
 
+/** Desfecho de um saque no provedor — mesmos significados do `PaymentLookup`. */
+export type WithdrawalLookup = "concluded" | "rejected" | "pending" | "unknown" | "unreachable";
+
+export type WithdrawalRegisterResult =
+    | { kind: "decided"; status: "concluded" | "rejected" }
+    | { kind: "pending" }
+    | { kind: "unavailable"; reason: string };
+
 export interface ProviderClient {
     registerPayment(input: { chargeId: string; amount: number; method: string }): Promise<RegisterResult>;
     getPayment(chargeId: string): Promise<PaymentLookup>;
+    registerWithdrawal(input: { idempotencyKey: string; amount: number }): Promise<WithdrawalRegisterResult>;
+    getWithdrawal(idempotencyKey: string): Promise<WithdrawalLookup>;
 }
 
 export interface HttpProviderOptions {
@@ -88,6 +98,49 @@ export function httpProviderClient(options: HttpProviderOptions = {}): ProviderC
                 return "unreachable";
             } catch {
                 // Timeout, conexão recusada ou corpo ilegível: não se sabe.
+                return "unreachable";
+            }
+        },
+
+        async registerWithdrawal(input) {
+            try {
+                const res = await fetch(`${baseUrl}/withdrawals`, {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify(input),
+                    signal: AbortSignal.timeout(timeoutMs),
+                });
+                if (!res.ok) {
+                    return { kind: "unavailable", reason: `provedor respondeu ${res.status}` };
+                }
+                const data = (await res.json()) as { status?: string };
+                if (data.status === "concluded" || data.status === "rejected") {
+                    return { kind: "decided", status: data.status };
+                }
+                return { kind: "pending" };
+            } catch (error) {
+                const message = error instanceof Error ? error.message : "erro desconhecido";
+                return { kind: "unavailable", reason: message };
+            }
+        },
+
+        async getWithdrawal(idempotencyKey) {
+            try {
+                const res = await fetch(`${baseUrl}/withdrawals/${encodeURIComponent(idempotencyKey)}`, {
+                    signal: AbortSignal.timeout(timeoutMs),
+                });
+                if (res.status === 404) {
+                    return "unknown";
+                }
+                if (!res.ok) {
+                    return "unreachable";
+                }
+                const data = (await res.json()) as { status?: string };
+                if (data.status === "concluded" || data.status === "rejected" || data.status === "pending") {
+                    return data.status;
+                }
+                return "unreachable";
+            } catch {
                 return "unreachable";
             }
         },
